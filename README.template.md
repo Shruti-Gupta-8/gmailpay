@@ -1,0 +1,133 @@
+# Gmail Pay
+
+**Send USDC on Stellar to any email address. The person claims it by signing in with Google (or Microsoft). A Soroban contract checks the provider's own RSA signature, so no login server sits in the middle.**
+
+No wallet, no seed phrase, no XLM and no trustline for the person you pay. Small payments need only the Google sign-in; big ones also need the account's passkey.
+
+> Built for **Stellar Hacks: Full Orbit**. Testnet, unaudited beta, amounts capped. Every "on testnet" claim below links to a real transaction.
+
+- **Live app:** {{HOSTED_URL}} · sender page: {{HOSTED_URL}}/send.html
+- **Demo video (3 min):** {{VIDEO_URL}}
+- **Contracts (testnet):** Gmail Pay v2 (USDC) [`{{V2}}`](https://stellar.expert/explorer/testnet/contract/{{V2}}) · Google Signer [`{{SIGNER}}`](https://stellar.expert/explorer/testnet/contract/{{SIGNER}}) · Attack Lab [`{{LAB}}`](https://stellar.expert/explorer/testnet/contract/{{LAB}})
+- **Run it yourself:** [How to run](#how-to-run)
+
+---
+
+## The problem
+
+Sending someone their first dollars on Stellar takes four hurdles before they receive anything: install a wallet, write down 12 secret words, get XLM for the reserve, add a USDC trustline. So "send $20 to my friend who isn't into crypto" doesn't happen, and neither do prize payouts to 100 hackathon winners by email.
+
+"Log in with Google" bridges usually fix this with a company server that decides who owns an email. Then the money is only as safe as that server.
+
+**Gmail Pay removes the server.** The contract checks Google's RSA signature on the sign-in token itself and refuses anything that doesn't match.
+
+## What is new
+
+- **RS256 verified inside Soroban.** Google and Microsoft sign ID tokens with RSA-2048. Soroban has no RSA host function, so the contract does the maths in Wasm: Montgomery multiplication on 32-bit limbs, with each key's `R² mod n` computed on-chain once when the key is registered. A full login (signature and 15 checks) costs **{{LOGIN_COST}} of one transaction's CPU budget**, measured in Soroban's metered Wasm VM. As far as we know, this is the first Soroban contract that verifies Google sign-in tokens directly; the existing Stellar zkLogin prototype relies on an off-chain attestation.
+- **Google as a signer for any Stellar smart account.** The same verifier ships as a separate contract that plugs into **OpenZeppelin smart accounts** (`stellar-accounts` 0.8) as an external signer: "my Google account" can authorise a smart-account transaction. Gmail Pay is the flagship app built on it.
+- **Google for small payments, passkey for big ones.** Spending with only the Google sign-in is capped per day. Above the cap, and to change the account's signers, the contract also checks a WebAuthn passkey (secp256r1, host-verified). A stolen Google login can't drain the account or swap its passkey.
+
+## How it works
+
+```
+ sender (wallet, CSV, or USDC from another chain)     Gmail Pay contract                    recipient's browser
+ ─────────────────────────────────────────────────    ──────────────────                    ───────────────────
+ send / send_many / CCTP burn on Arc ───────────────▶ gift #7 locked for sha256(email)
+                                                                                            1. makes a 1-hour session key
+                                                                                            2. nonce = sha256(network ‖ contract ‖ session key)
+                                                                                            3. Sign in with Google (nonce inside the token)
+                                   relayer pays fee ─▶ login(token, signature, session key)
+                                                     ✓ provider's RS256 signature (key registered on-chain)
+                                                     ✓ issuer + audience for that provider, expiry, issue time
+                                                     ✓ email verified, alg = RS256, key id
+                                                     ✓ nonce = this session key + network + contract
+                                                     ✓ token not used before
+                                                     → session for identity sha256("google:" ‖ sub)
+                                   relayer pays fee ─▶ claim / pay / withdraw (session signature [+ passkey])
+                                                     ✓ signature over (network, contract, identity, action, seq, payload)
+                                                     ✓ above the daily cap: WebAuthn passkey over the same digest
+```
+
+The browser computes every digest it signs and the nonce itself (`web/core.js`), so the relayer can pay fees but can't change any action.
+
+## Features
+
+| | Feature | Where |
+|---|---|---|
+| ✅ | Send to any email from a Stellar wallet (Freighter), one or a CSV of up to 50 in one transaction | `send.html`, `send_many` |
+| ✅ | **Bulk payouts from a Gmail Pay balance**: one signature pays up to 50 emails | app section 6, `pay_many` |
+| ✅ | Sign in with **Google** or **Microsoft** (personal accounts), each verified on-chain | `login`, `set_provider` |
+| ✅ | Claim, pay another email, withdraw to any Stellar address | app sections 4, 5, 7 |
+| ✅ | **Passkey**: Google alone up to the daily cap; passkey for more, and for any signer change | `set_passkey`, `withdraw(…, passkey)` |
+| ✅ | **USDC from another chain**: burn on Arc testnet with Circle CCTP, minted on Stellar straight into a gift | `send.html`, `receive_cctp` |
+| ✅ | **Cash out to a bank** through a Stellar anchor (SEP-10 + SEP-24, Stellar's test anchor) | app section 8 |
+| ✅ | **Google Signer for OpenZeppelin smart accounts** | `contracts/google-signer`, `contracts/google-account` |
+| ✅ | Unclaimed gifts go back to the sender after expiry (gifts from other chains stay claimable instead) | `refund` |
+
+## Security
+
+### Attack Lab on testnet: {{REFUSED}} of {{ATTACKS}} attacks refused
+
+A separate copy of the contract ([`{{LAB}}`](https://stellar.expert/explorer/testnet/contract/{{LAB}})) trusts a **test** signing key in place of Google's (and as a "Microsoft" key), so the lab can mint sign-in tokens for made-up people (`alice@example.com`) and then break them. Each attack is simulated (the refusal reason must be exactly the expected one), then sent anyway, so the failed transaction is on the ledger. Run it: `./scripts/attack_lab.sh`.
+
+{{ATTACK_TABLE}}
+
+### Google Signer on a real OpenZeppelin smart account
+
+{{SMART_ACCOUNT_TABLE}}
+
+### Tests
+
+- **{{RUST_TESTS}} contract tests** (`cargo test`): every attack above, plus passkeys, bulk pay, Microsoft and CCTP (with a stand-in for Circle's forwarder).
+- **Google Signer: 12 tests inside a real OpenZeppelin smart account** (`contracts/google-signer`), and 4 for the deployable account (`contracts/google-account`).
+- The Attack Lab's own tokens and passkey approvals are checked against the contract in Rust before they go to testnet.
+- RSA maths checked against Python `cryptography`; browser and relayer encoders checked byte-for-byte against values exported from the contract tests (`node web/core.test.mjs`, `pytest relayer`).
+
+## Honest limits
+
+- **Google is trusted.** Google can sign a login for any account; that's what "Sign in with Google" means. The daily cap limits what a Google-only login can move, and a passkey protects the rest.
+- **Provider keys are registered by one admin during the hackathon.** Acting alone, the admin could register a fake key. Next: 2-of-3 approval with a public delay, then hand over.
+- **The email appears on-chain.** The sign-in token is posted in the login transaction, so its email and account id are public. Gifts are stored as email hashes, but common emails can be guessed. Next: a zero-knowledge proof of the token instead of the token itself.
+- **Microsoft personal accounts don't send `email_verified`.** Gmail Pay accepts the token's email (or `preferred_username`) only from the personal-accounts issuer, refuses organisation tenants, and refuses an explicit `email_verified: false`.
+- **Passkey origin isn't pinned on-chain.** The contract checks that the passkey signed exactly this action, and the user-present flag; it doesn't check which website asked. Next: store the relying-party id hash.
+- **CCTP front-running.** If someone submits the Circle message straight to the forwarder instead of to `receive_cctp`, the USDC lands in the contract without a gift. Funds aren't lost to anyone, but they need admin recovery.
+- **Cash-out uses the session key as a temporary Stellar account** (reserves sponsored by the relayer). Closing the tab mid-cash-out leaves the funds in that account.
+- **Testnet, unaudited, capped:** 20 USDC per gift, 5 USDC per day without the passkey.
+
+## How to run
+
+Needs Docker, Python 3.10+, and a Google OAuth Client ID (Web, origin `http://localhost:3000`). Microsoft is optional.
+
+```bash
+./scripts/cost_check.sh                                      # tests + build + cost in the metered VM
+./scripts/deploy_v2.sh <GOOGLE_CLIENT_ID> [MICROSOFT_ID]     # deploy (USDC), keys, CCTP, Google Signer, relayer/.env
+#  -> get test USDC for the printed demo wallet at faucet.circle.com (Stellar testnet)
+./scripts/run_relayer.sh                                     # relayer + web app on http://localhost:3000
+./scripts/send.sh you@example.com 5                          # or use send.html with Freighter
+./scripts/attack_lab.sh                                      # 32 attacks on testnet -> attack-lab/RESULTS.md
+./scripts/smart_account_lab.sh                               # Google Signer on an OZ smart account -> attack-lab/SMART_ACCOUNT.md
+```
+
+Hosting: `render.yaml` runs the relayer and app as one web service (secrets go in Render's dashboard).
+
+## Project layout
+
+```
+contracts/gmailpay/        Gmail Pay: RS256 (rsa.rs), JWT (jwt.rs), WebAuthn (webauthn.rs), CCTP (cctp.rs), lib.rs, tests
+contracts/google-signer/   Verifier: Google ID token as an external signer for OpenZeppelin smart accounts
+contracts/google-account/  A deployable OpenZeppelin smart account controlled by a Google account
+contracts/costcheck/       Runs the compiled .wasm in Soroban's metered VM and reports each step's cost
+relayer/                   FastAPI relayer (pays fees, SEP-10/24, CCTP), attack_lab.py, smart_account_lab.py, tests
+web/                       index.html (recipient), send.html (wallet, CSV, CCTP), core.js (keys, digests, passkeys)
+scripts/                   deploy, run, send, provider key sync, attack labs, cost check
+```
+
+## What's next
+
+Zero-knowledge proof to hide the email; 2-of-3 key registry with a public delay; a hosted key-sync bot; mainnet with an audit.
+
+## Credits
+
+Inspired by the "verify Web2 signatures on-chain" pattern (Sui zkLogin, Aptos Keyless, and Totient on Gno.land). Gmail Pay is a new implementation for Soroban. Uses OpenZeppelin `stellar-accounts`, Circle CCTP and Stellar's test anchor.
+
+MIT © Shruti Gupta

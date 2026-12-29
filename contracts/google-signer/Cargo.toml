@@ -1,0 +1,32 @@
+[package]
+name = "google-signer"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Sign in with Google as an external signer for OpenZeppelin smart accounts on Stellar."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+# Same SDK major as OpenZeppelin stellar-accounts 0.8, so the integration test runs a real OZ smart account.
+soroban-sdk = "28.0.0"
+
+[dev-dependencies]
+soroban-sdk = { version = "28.0.0", features = ["testutils"] }
+stellar-accounts = "0.8.0"
+rsa = { version = "0.9", features = ["sha2"] }
+sha2 = "0.10"
+base64 = "0.22"
+hex = "0.4"
+
+[profile.release]
+opt-level = "z"
+overflow-checks = true
+debug = 0
+strip = "symbols"
+debug-assertions = false
+panic = "abort"
+codegen-units = 1
+lto = true

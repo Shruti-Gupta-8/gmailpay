@@ -1,0 +1,16 @@
+[package]
+name = "gmailpay-costcheck"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Separate workspace: it needs the contract's compiled .wasm, so it builds after it.
+[workspace]
+
+[dependencies]
+soroban-sdk = { version = "30.0.0", features = ["testutils"] }
+rsa = { version = "0.9", features = ["sha2"] }
+sha2 = "0.10"
+base64 = "0.22"
+ed25519-dalek = "2"
+hex = "0.4"

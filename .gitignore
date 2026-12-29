@@ -1,0 +1,10 @@
+target/
+*.wasm
+.DS_Store
+test_snapshots/
+relayer/.env
+relayer/.venv/
+__pycache__/
+.pytest_cache/
+relayer/.env.*
+contracts/*/target/

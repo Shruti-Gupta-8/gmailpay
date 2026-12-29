@@ -1,0 +1,423 @@
+{
+  "contract": "CCEPKIKOLIYSBA42GQ3NBSRVEABE56M7S56QHJH277KFEALVAORFXS5R",
+  "honest": [
+    [
+      "Wallet sends 5 XLM to alice@example.com",
+      "72af38cdf40c464cdad071a10a42002859cae705e40d1375d62cac0e1a939a3c"
+    ],
+    [
+      "Wallet sends 3 XLM to bob@example.com",
+      "127c71ef681781d00303da297ad623e1efaed60cecb71c97b969ff97d3611743"
+    ],
+    [
+      "Alice signs in (contract verifies the RS256 token)",
+      "ec37bbd85df0a913bdc1b99c7d413aaa8bcce3ca9c3f8f1d1215474b2bad98c9"
+    ],
+    [
+      "Alice claims her 5 XLM gift (signed with her session key)",
+      "0d366a3a3af79be97f63f2fd6daaad8dc858889213d232604098a3557a3cc27c"
+    ],
+    [
+      "Alice withdraws 1 XLM to a Stellar wallet (within the limit)",
+      "70b04cba3da40adef9b325b9f244087a873817fcde764fa3a07c539da281f911"
+    ],
+    [
+      "Alice adds a passkey (registered on-chain)",
+      "ebca7e701aa345b0469d46860a93f9f69984d56ce7c791817deda2d8386f36e5"
+    ],
+    [
+      "Alice withdraws 3 XLM, above the 2 XLM Google-only limit, with Google + passkey",
+      "8ad157354c249f460b0ec7879c839c7b72e8972e96a4bcc146a7768a6672cd60"
+    ],
+    [
+      "Ada signs in with a Microsoft personal account (ada@outlook.com)",
+      "775e231304cfd93300d7ebd1ff242e67605742f806b208d949902a5c1cd57ebd"
+    ]
+  ],
+  "attacks": [
+    {
+      "id": "L1",
+      "title": "Forged signature",
+      "how": "Attacker signs a token with their own RSA key",
+      "function": "login",
+      "expected": 10,
+      "reason": "Google's signature did not verify (#10)",
+      "matched": true,
+      "tx": "4f280d3d97aa9ff46922194caa06e522c22eee9fa8c70eef52b5f4fb176ccec7",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "L2",
+      "title": "Edited token",
+      "how": "Takes Alice's real token and changes the email inside it",
+      "function": "login",
+      "expected": 10,
+      "reason": "Google's signature did not verify (#10)",
+      "matched": true,
+      "tx": "7431ac61d77a63e376d306b13f8ce8dd3bbd0f16544d119ce156f53fe75a15b6",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "L3",
+      "title": "alg:none token",
+      "how": "Header says alg none and the signature is blank",
+      "function": "login",
+      "expected": 10,
+      "reason": "Google's signature did not verify (#10)",
+      "matched": true,
+      "tx": "07a0f0713c6ad8ef309f5efb09ea09deb72c04db8c26a9022e8a424a90711b04",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "L4",
+      "title": "Unknown signing key",
+      "how": "Points at a key id the contract never registered",
+      "function": "login",
+      "expected": 4,
+      "reason": "Unknown Google signing key (kid). Run the key sync. (#4)",
+      "matched": true,
+      "tx": "59d3bde66c349510224a4f1c27f39b77c9eca6c0fc952eda4d4bbba1f94dfd74",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "L5",
+      "title": "Key id swap",
+      "how": "Verified with one key but the header names another",
+      "function": "login",
+      "expected": 20,
+      "reason": "Token key id does not match (#20)",
+      "matched": true,
+      "tx": "380663c859efcd4fa860544ef6e0b2bf6c71f6883e0489c45c4a47d7e33bb564",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "L6",
+      "title": "Token for another app",
+      "how": "Real signature, but issued to a different client ID",
+      "function": "login",
+      "expected": 13,
+      "reason": "Token was issued for a different app (#13)",
+      "matched": true,
+      "tx": "e316ba0c4ddfd8db705d9a16b894b0de2f676b963d4b63fd099ed24c162a131a",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "L7",
+      "title": "Wrong issuer",
+      "how": "Token claims to come from someone other than Google",
+      "function": "login",
+      "expected": 12,
+      "reason": "Token was not issued by Google (#12)",
+      "matched": true,
+      "tx": "17b1afa80214b810a6479bfcb82b590cccbbdc51c3384180cb9de004953306e7",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "L8",
+      "title": "Expired token",
+      "how": "A sign-in that expired 10 minutes ago",
+      "function": "login",
+      "expected": 14,
+      "reason": "Sign-in token expired, sign in again (#14)",
+      "matched": true,
+      "tx": "ae62a47544a2fe32993506c069a1534d101d0886b7e2e0563c5220d1f22f2922",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "L9",
+      "title": "Token from the future",
+      "how": "Issued an hour from now",
+      "function": "login",
+      "expected": 15,
+      "reason": "Token is not valid yet (#15)",
+      "matched": true,
+      "tx": "0aade8244223b0bca93aa2fd86b14a0e90258a5065dc28a7fc5b546808c0d38d",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "L10",
+      "title": "Unverified email",
+      "how": "Google says the email is not verified",
+      "function": "login",
+      "expected": 16,
+      "reason": "Google says this email is not verified (#16)",
+      "matched": true,
+      "tx": "9273c8001d9e80886a4d29ce7b08dcec1fb12a7ead47472a1e7f9a77214dac7a",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "L11",
+      "title": "Stolen token",
+      "how": "Alice's real token, used with the attacker's session key",
+      "function": "login",
+      "expected": 17,
+      "reason": "Token is not bound to this session key (#17)",
+      "matched": true,
+      "tx": "fdcba24436cf896de4d767f29e85c41bdf4bbbe71bc41451e5b3f9d02319bcf6",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "L12",
+      "title": "Replayed sign-in",
+      "how": "Sends Alice's already-used token again",
+      "function": "login",
+      "expected": 18,
+      "reason": "This sign-in was already used (#18)",
+      "matched": true,
+      "tx": "7ba159157bb33c964a80e969d8d6f6234118d1eade6ecaef75cb19865b58087b",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "A1",
+      "title": "Relayer forges a claim",
+      "how": "Relayer signs Alice's claim with its own key",
+      "function": "claim",
+      "expected": "crypto",
+      "reason": "Session signature did not verify",
+      "matched": true,
+      "tx": "c524362fe780cf8b7eeb8bd88a8071d37e31e585f0f2ab4485bec6acfec7c9ce",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "A2",
+      "title": "Claim someone else's gift",
+      "how": "Alice, signed in, claims the gift sent to Bob",
+      "function": "claim",
+      "expected": 24,
+      "reason": "This gift was sent to a different email (#24)",
+      "matched": true,
+      "tx": "96b7fe0100e0ee705b3320ac34fa9cd05e649db71c5578d39775ee75ee0fba1e",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "A3",
+      "title": "Act without signing in",
+      "how": "Claims with an identity that has no session",
+      "function": "claim",
+      "expected": 21,
+      "reason": "No session, sign in first (#21)",
+      "matched": true,
+      "tx": "49ff6cd5e030c1f6fc9197df0900bd7e9bdb8062c9c6a352a001754926ea660d",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "A4",
+      "title": "Replayed action signature",
+      "how": "Resends Alice's used claim signature",
+      "function": "claim",
+      "expected": "crypto",
+      "reason": "Session signature did not verify",
+      "matched": true,
+      "tx": "9798f2185ec6da1dc352d18dc0f6cd60b7fdf1be4a3547ce7b372c11d636f5b8",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "A5",
+      "title": "Double claim",
+      "how": "Alice signs a fresh claim for a gift she already took",
+      "function": "claim",
+      "expected": 25,
+      "reason": "Gift already claimed or refunded (#25)",
+      "matched": true,
+      "tx": "2d97394dd1730fd929797705326b99e27089b24fc5b88637665f08a3f33c3437",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "A6",
+      "title": "Relayer redirects a withdrawal",
+      "how": "Alice signs 1 XLM to her wallet; relayer swaps in its own address",
+      "function": "withdraw",
+      "expected": "crypto",
+      "reason": "Session signature did not verify",
+      "matched": true,
+      "tx": "463c1503cb4bb781d9a0d59425dfe9c137b406146f4aa3ec35741840928fef12",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "A7",
+      "title": "Drain past the daily limit",
+      "how": "Withdraws 3 XLM when Google-only spending is capped at 2 XLM a day",
+      "function": "withdraw",
+      "expected": 30,
+      "reason": "Daily limit reached (#30)",
+      "matched": true,
+      "tx": "c566e680c94d8419c211aa4a9407067142412ccbf2146268e374889229a01031",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "A8",
+      "title": "Relayer changes who gets paid",
+      "how": "Alice pays Bob; relayer swaps Bob's email for Mallory's",
+      "function": "pay_email",
+      "expected": "crypto",
+      "reason": "Session signature did not verify",
+      "matched": true,
+      "tx": "83ad259e7d0404995ff7787ce4c6db41628b347d54f316445688be20ee17f6bc",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "A9",
+      "title": "Spend more than the balance",
+      "how": "Pays 6 XLM from a 5 XLM balance",
+      "function": "pay_email",
+      "expected": 28,
+      "reason": "Not enough balance (#28)",
+      "matched": true,
+      "tx": "4be0268f3c7b0b475b4b9424237832729b1b7d0ca162353b4e59eed860a2922e",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "A10",
+      "title": "Attacker registers their own 'Google' key",
+      "how": "Calls set_key without the admin's signature",
+      "function": "set_key",
+      "expected": "auth",
+      "reason": "Missing the admin's signature",
+      "matched": true,
+      "tx": "d5a3b68703db989f92ae99a6186614f9e6aedb631e86ddd92653cf84a40d5da1",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "A11",
+      "title": "Gift above the beta cap",
+      "how": "A wallet tries to send 11 XLM when the cap is 10 XLM",
+      "function": "send",
+      "expected": 29,
+      "reason": "Invalid amount (#29)",
+      "matched": true,
+      "tx": "4765e4faef1c5084b45c3f485010bd50f7e2f273a34dd6e7b7aa237a50cdbb1d",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "B1",
+      "title": "Relayer edits a bulk payout",
+      "how": "Alice signs a 2-person payout; relayer swaps Carol for Mallory",
+      "function": "pay_many",
+      "expected": "crypto",
+      "reason": "Session signature did not verify",
+      "matched": true,
+      "tx": "eaf82078266a334cd1e6c7f471e02fb7a62f0062544654f7c4eb03bb0f62ccfc",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "P1",
+      "title": "Stolen Google login swaps the passkey",
+      "how": "With only Alice's Google session, registers the attacker's passkey",
+      "function": "set_passkey",
+      "expected": 34,
+      "reason": "Contract error (#34)",
+      "matched": true,
+      "tx": "a4fa7c1231966741c7d3695014f0fda5e8ddfa8d698604626abe10c3ff650a23",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "P2",
+      "title": "Attacker's own passkey",
+      "how": "Tries to replace Alice's passkey, confirming with the attacker's passkey",
+      "function": "set_passkey",
+      "expected": "crypto",
+      "reason": "Session signature did not verify",
+      "matched": true,
+      "tx": "32a2fb3d06b32b320e31aa439eafaa8e18ee3a7f8b2eadc3896da2fde0d8e98a",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "P3",
+      "title": "Phished passkey approval",
+      "how": "A passkey approval for a different action, reused for a 3 XLM withdrawal",
+      "function": "withdraw",
+      "expected": 35,
+      "reason": "Contract error (#35)",
+      "matched": true,
+      "tx": "3078250e19e6c2b5b96534f0afe49f7af10eddc10c746179079b9e952fc1b02c",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "M1",
+      "title": "Microsoft key, Google issuer",
+      "how": "A token signed with the Microsoft key that claims to come from Google",
+      "function": "login",
+      "expected": 12,
+      "reason": "Token was not issued by Google (#12)",
+      "matched": true,
+      "tx": "345f2e779d02ac18c14cad701fce64cb0b1c7d2696ae897be9f39b677d3c057e",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "M2",
+      "title": "Work or school tenant",
+      "how": "A Microsoft token from an organisation tenant, not personal accounts",
+      "function": "login",
+      "expected": 12,
+      "reason": "Token was not issued by Google (#12)",
+      "matched": true,
+      "tx": "5d94c651c7edd0f689a94b15850298cb6eb3bd3d672c4af0872fdf8a09cc1842",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "M3",
+      "title": "Microsoft says unverified",
+      "how": "A Microsoft token that explicitly says email_verified: false",
+      "function": "login",
+      "expected": 16,
+      "reason": "Google says this email is not verified (#16)",
+      "matched": true,
+      "tx": "95041cfa0c681ee3b7ec170263a1fc19bc747d6c97ca6b9587d2d58bb9626522",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "C1",
+      "title": "Bridge message for someone else",
+      "how": "A CCTP message whose hook names another contract",
+      "function": "receive_cctp",
+      "expected": 38,
+      "reason": "Contract error (#38)",
+      "matched": true,
+      "tx": "c4b18005f09d7c4015fb4c9019c17439a3ed53cb976c5d4074e64ee128b3533c",
+      "onchain": "FAILED",
+      "refused": true
+    },
+    {
+      "id": "C2",
+      "title": "Forged Circle attestation",
+      "how": "A CCTP message naming Gmail Pay, with a made-up attestation",
+      "function": "receive_cctp",
+      "expected": "any",
+      "reason": "Contract error (#7302)",
+      "matched": true,
+      "tx": "a3c9ca77880f19e7bf9c42352c3dc2a1f3129320d740e062e97436c689e3eb52",
+      "onchain": "FAILED",
+      "refused": true
+    }
+  ]
+}

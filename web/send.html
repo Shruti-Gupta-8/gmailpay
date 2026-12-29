@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Gmail Pay · send from a wallet, in bulk, or from another chain</title>
+<script src="https://cdn.jsdelivr.net/npm/@stellar/freighter-api@6.0.2/build/index.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.umd.min.js"></script>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<main>
+  <header>
+    <h1>Pay anyone by email.</h1>
+    <p>From your Stellar wallet, to one person or a whole CSV, or with USDC from another chain. Recipients sign in with Google or Microsoft to claim. <a href="./">Recipient page →</a></p>
+  </header>
+
+  <section>
+    <h2>From a Stellar wallet (Freighter)</h2>
+    <p>One email, or a CSV of up to 50 <span class="mono">email,amount</span> lines in a single transaction. Your wallet signs; nothing is custodied by us.</p>
+    <button id="connect" class="secondary">Connect Freighter</button>
+    <div id="wallet" class="muted small"></div>
+    <label for="list">Payments</label>
+    <textarea id="list" rows="5" placeholder="ana@gmail.com,5&#10;ben@outlook.com,2.5&#10;chen@gmail.com,10"></textarea>
+    <input type="file" id="csvFile" accept=".csv,text/csv" style="margin-top:8px" />
+    <div id="preview" class="muted small"></div>
+    <label for="days">Unclaimed gifts come back to you after (days)</label>
+    <input id="days" type="number" min="1" max="90" value="30" />
+    <button id="sendBtn">Sign and send</button>
+  </section>
+
+  <section id="cctpBox">
+    <h2>With USDC from another chain (Arc testnet → Stellar, Circle CCTP)</h2>
+    <p>Burn USDC on Arc with MetaMask; Circle attests it; the Gmail Pay contract mints it on Stellar straight into a gift for the email. The gift amount is the USDC the contract actually received.</p>
+    <div class="row">
+      <div><label for="xEmail">Email</label><input id="xEmail" type="email" placeholder="friend@gmail.com" /></div>
+      <div><label for="xAmount">Amount (USDC)</label><input id="xAmount" type="number" min="0" step="0.01" placeholder="1" /></div>
+    </div>
+    <button id="xBtn">Send from Arc testnet</button>
+    <div id="xSteps" class="small muted"></div>
+  </section>
+
+  <section>
+    <h2>Log</h2>
+    <div class="log" id="log">Ready.</div>
+  </section>
+  <footer>Contract <a id="contractLink" class="mono" target="_blank" rel="noopener"></a></footer>
+</main>
+
+<script type="module">
+import * as core from "./core.js";
+const $ = (id) => document.getElementById(id);
+let CFG, ADDRESS = null, LIST = [];
+const toStroops = (v) => BigInt(Math.round(parseFloat(v) * 1e7));
+const fmt = (s) => (Number(BigInt(s)) / 1e7).toLocaleString(undefined, { maximumFractionDigits: 7 });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function log(msg, cls = "") {
+  const line = document.createElement("div");
+  if (cls) line.className = cls;
+  line.innerHTML = msg;
+  $("log").appendChild(line);
+  $("log").scrollTop = $("log").scrollHeight;
+}
+const txLink = (r) => (r && r.explorer ? ` <a href="${r.explorer}" target="_blank" rel="noopener">tx ${r.tx.slice(0, 10)}…</a>` : "");
+async function api(path, body) {
+  const res = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {});
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || res.statusText);
+  return data;
+}
+
+// ---------------------------------------------------------------- Freighter
+const F = () => window.freighterApi;
+$("connect").onclick = async () => {
+  try {
+    if (!F()) throw new Error("Freighter API did not load");
+    const c = await F().isConnected();
+    if (!(c === true || c?.isConnected)) throw new Error("install the Freighter extension and switch it to Testnet");
+    const a = await F().requestAccess();
+    ADDRESS = typeof a === "string" ? a : a.address;
+    if (!ADDRESS) throw new Error(a?.error || "no address");
+    $("wallet").innerHTML = `Connected <span class="mono">${ADDRESS}</span>`;
+  } catch (e) {
+    log(`✗ ${e.message}`, "bad");
+  }
+};
+function preview() {
+  LIST = core.parseCsv($("list").value);
+  const total = LIST.reduce((n, e) => n + toStroops(e.amount), 0n);
+  $("preview").textContent = LIST.length ? `${LIST.length} payment${LIST.length > 1 ? "s" : ""}, total ${fmt(total)} ${CFG.asset_code}` : "";
+}
+$("list").oninput = preview;
+$("csvFile").onchange = async () => { const f = $("csvFile").files[0]; if (f) { $("list").value = await f.text(); preview(); } };
+$("sendBtn").onclick = async () => {
+  try {
+    if (!ADDRESS) throw new Error("connect Freighter first");
+    if (!LIST.length || LIST.length > 50) throw new Error("add 1 to 50 lines of email,amount");
+    const gifts = [];
+    for (const e of LIST) gifts.push({ email_hash: core.hex(await core.emailHash(e.email)), amount: Number(toStroops(e.amount)) });
+    const expires = Math.floor(Date.now() / 1000) + Number($("days").value || 30) * 86400;
+    const p = await api("/api/wallet/prepare_send", { source: ADDRESS, gifts, expires_at: expires });
+    log("Sign in Freighter…");
+    const s = await F().signTransaction(p.xdr, { networkPassphrase: p.network_passphrase, address: ADDRESS });
+    const signed = typeof s === "string" ? s : s.signedTxXdr;
+    if (!signed) throw new Error(s?.error?.message || s?.error || "not signed");
+    const r = await api("/api/wallet/submit", { xdr: signed });
+    const ids = Array.isArray(r.result) ? r.result : [r.result];
+    log(`✓ Sent ${LIST.length} gift${LIST.length > 1 ? "s" : ""} (#${ids.join(", #")}). Each person claims at ${location.origin}/ by signing in.${txLink(r)}`, "ok");
+  } catch (e) {
+    log(`✗ Send refused: ${e.message}`, "bad");
+  }
+};
+
+// ---------------------------------------------------------------- CCTP from Arc testnet
+const step = (t) => { $("xSteps").innerHTML += `<div>${t}</div>`; };
+const ERC20 = ["function approve(address,uint256) returns (bool)", "function allowance(address,address) view returns (uint256)", "function balanceOf(address) view returns (uint256)"];
+const MESSENGER = ["function depositForBurnWithHook(uint256 amount, uint32 destinationDomain, bytes32 mintRecipient, address burnToken, bytes32 destinationCaller, uint256 maxFee, uint32 minFinalityThreshold, bytes hookData)"];
+
+async function arcSigner() {
+  if (!window.ethereum) throw new Error("install MetaMask (or another EVM wallet)");
+  const chainHex = "0x" + CFG.cctp.arc_chain_id.toString(16);
+  try {
+    await window.ethereum.request({ method: "wallet_switchEthereumChain", params: [{ chainId: chainHex }] });
+  } catch (e) {
+    await window.ethereum.request({ method: "wallet_addEthereumChain", params: [{
+      chainId: chainHex, chainName: "Arc Testnet", rpcUrls: [CFG.cctp.arc_rpc],
+      nativeCurrency: { name: "USDC", symbol: "USDC", decimals: 18 }, blockExplorerUrls: [CFG.cctp.arc_explorer] }] });
+  }
+  const provider = new ethers.BrowserProvider(window.ethereum);
+  await provider.send("eth_requestAccounts", []);
+  return provider.getSigner();
+}
+
+$("xBtn").onclick = async () => {
+  $("xSteps").innerHTML = "";
+  try {
+    const email = $("xEmail").value.trim().toLowerCase();
+    const amount = ethers.parseUnits($("xAmount").value || "0", 6); // CCTP amounts are 6-decimal USDC
+    if (!email.includes("@") || amount <= 0n) throw new Error("enter an email and an amount");
+    const signer = await arcSigner();
+    const me = await signer.getAddress();
+    const usdc = new ethers.Contract(CFG.cctp.arc_usdc, ERC20, signer);
+    if ((await usdc.balanceOf(me)) < amount) throw new Error("not enough USDC on Arc testnet: get some at faucet.circle.com");
+    if ((await usdc.allowance(me, CFG.cctp.arc_token_messenger)) < amount) {
+      step("Approve USDC in your wallet…");
+      await (await usdc.approve(CFG.cctp.arc_token_messenger, amount)).wait();
+      step("✓ Approved.");
+    }
+    const expires = BigInt(Math.floor(Date.now() / 1000) + 30 * 86400);
+    const hook = core.cctpHook(CFG.contract, await core.emailHash(email), expires);
+    const fwd = "0x" + CFG.cctp.forwarder_hex;
+    const messenger = new ethers.Contract(CFG.cctp.arc_token_messenger, MESSENGER, signer);
+    step("Confirm the burn in your wallet…");
+    const tx = await messenger.depositForBurnWithHook(amount, CFG.cctp.stellar_domain, fwd, CFG.cctp.arc_usdc, fwd, 500n, 2000, hook);
+    await tx.wait();
+    step(`✓ Burned on Arc: <a href="${CFG.cctp.arc_explorer}/tx/${tx.hash}" target="_blank" rel="noopener">${tx.hash.slice(0, 12)}…</a>. Waiting for Circle's attestation…`);
+    for (let i = 0; i < 120; i++) {
+      await sleep(5000);
+      const s = await api(`/api/cctp/status?burn_tx=${tx.hash}`);
+      if (s.ready) break;
+      if (i % 6 === 5) step(`…still waiting (${s.status})`);
+    }
+    const r = await api("/api/cctp/complete", { burn_tx: tx.hash });
+    step(`✅ Minted on Stellar into gift #${r.gift_id} for ${email}.${txLink(r)}`);
+    log(`✓ Cross-chain gift #${r.gift_id} for ${email}: they claim it by signing in.${txLink(r)}`, "ok");
+  } catch (e) {
+    log(`✗ ${e.shortMessage || e.message}`, "bad");
+  }
+};
+
+async function start() {
+  CFG = await api("/api/config");
+  $("contractLink").textContent = CFG.contract;
+  $("contractLink").href = `${CFG.explorer}/contract/${CFG.contract}`;
+  if (!(CFG.cctp.enabled && CFG.asset_code === "USDC")) {
+    $("cctpBox").innerHTML = `<h2>With USDC from another chain</h2><p class="muted">Available on the USDC deployment of Gmail Pay (this one pays in ${CFG.asset_code}).</p>`;
+  }
+}
+start().catch((e) => log(`✗ ${e.message}`, "bad"));
+</script>
+</body>
+</html>

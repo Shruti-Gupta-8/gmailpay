@@ -1,0 +1,33 @@
+# Render blueprint: the relayer + web app as one free web service.
+# Secrets are entered in Render's dashboard (sync: false), never committed.
+services:
+  - type: web
+    name: gmailpay
+    runtime: python
+    plan: free
+    buildCommand: pip install -r relayer/requirements.txt
+    startCommand: cd relayer && uvicorn app:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/config
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: GMAILPAY_CONTRACT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: MICROSOFT_CLIENT_ID
+        sync: false
+      - key: GMAILPAY_RELAYER_SECRET
+        sync: false
+      - key: GMAILPAY_ASSET_CODE
+        value: USDC
+      - key: GMAILPAY_ASSET_ISSUER
+        value: GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5
+      - key: GMAILPAY_CCTP
+        value: "1"
+      - key: STELLAR_RPC_URL
+        value: https://soroban-testnet.stellar.org
+      - key: STELLAR_NETWORK_PASSPHRASE
+        value: Test SDF Network ; September 2015
+      - key: EXPLORER_URL
+        value: https://stellar.expert/explorer/testnet

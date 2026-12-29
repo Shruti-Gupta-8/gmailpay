@@ -1,0 +1,50 @@
+// Checks the browser core against values exported from the contract's own tests
+// (contracts/gmailpay/src/test.rs, print_cross_language_vectors). Run: node web/core.test.mjs
+import assert from "node:assert/strict";
+import { ACT, actionDigest, addressXdr, emailHash, hex, nonceFor, payloads, unhex, decodeStrkey, encodeStrkey, derToRawLowS, b64url, unb64url, parseCsv, cctpHook, i128be, u64be } from "./core.js";
+
+const V = {
+  contract: "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAITA4",
+  networkId: "0000000000000000000000000000000000000000000000000000000000000000",
+  sessionPub: "20828bf5c5bdcacb684863336c202fb5599da48be5596615742170705beca9f7",
+  nonce: "156b37fd53313d1d48e1bb51f0c823c158bbc15808f056ca91c5824ba75c5f9c",
+  claim42: "541b4b6621581917dcd396510f5041661a9f03c18d43dbde8a2e326be586999c",
+  emailHash: "d85b358da3a9d85cce2bc7bd6c76aaece0bbcb6f6ed4c337f69a91b571723d26",
+};
+
+const nid = unhex(V.networkId);
+assert.equal(await nonceFor(nid, V.contract, unhex(V.sessionPub)), V.nonce, "nonce");
+assert.equal(hex(await actionDigest(nid, V.contract, new Uint8Array(32).fill(7), ACT.CLAIM, 0, payloads.claim(42))), V.claim42, "claim digest");
+assert.equal(hex(await emailHash("Friend@Gmail.com")), V.emailHash, "email hash");
+assert.equal(addressXdr(V.contract).length, 40);
+assert.equal(addressXdr("GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF").length, 44);
+assert.throws(() => decodeStrkey("GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHG"), /checksum/);
+
+// strkeys round-trip
+assert.equal(encodeStrkey("contract", decodeStrkey(V.contract).key), V.contract);
+assert.equal(encodeStrkey("account", new Uint8Array(32)), "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF");
+
+// passkey signatures: DER -> raw r||s with low s, still valid for WebCrypto
+const N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n;
+const big = (b) => BigInt("0x" + hex(b));
+const derInt = (b) => { let i = 0; while (i < b.length - 1 && b[i] === 0) i++; let v = b.slice(i); if (v[0] & 0x80) v = Uint8Array.of(0, ...v); return Uint8Array.of(2, v.length, ...v); };
+const toDer = (raw) => { const r = derInt(raw.slice(0, 32)), s = derInt(raw.slice(32)); return Uint8Array.of(0x30, r.length + s.length, ...r, ...s); };
+const kp = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+for (let i = 0; i < 20; i++) {
+  const msg = crypto.getRandomValues(new Uint8Array(40));
+  const raw = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, kp.privateKey, msg));
+  const low = derToRawLowS(toDer(raw));
+  assert.ok(big(low.slice(32)) <= N / 2n, "s is low");
+  assert.equal(hex(low.slice(0, 32)), hex(raw.slice(0, 32)), "r unchanged");
+  assert.ok(await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, kp.publicKey, low, msg), "still verifies");
+}
+
+// base64url, CSV, bulk payload, CCTP hook layout
+assert.deepEqual(unb64url(b64url(Uint8Array.of(251, 255, 0, 1))), Uint8Array.of(251, 255, 0, 1));
+assert.deepEqual(parseCsv("email,amount\nA@Gmail.com, 5\nbad line\nb@x.com,0.5\n"), [{ email: "a@gmail.com", amount: "5" }, { email: "b@x.com", amount: "0.5" }]);
+const e1 = new Uint8Array(32).fill(1);
+assert.equal(hex(payloads.payMany([{ emailHash: e1, amount: 7n }], 9n)), hex(e1) + hex(i128be(7n)) + hex(u64be(9n)));
+const hook = cctpHook(V.contract, e1, 123n);
+assert.equal(hook.length, 32 + 56 + 40);
+assert.equal(hex(hook.slice(24, 32)), "0000000000000038");
+console.log("core.js: all checks match the contract");

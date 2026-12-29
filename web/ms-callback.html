@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Signing in…</title>
+<p style="font-family: sans-serif">Signing in…</p>
+<script>
+  // Microsoft returns the ID token in the URL fragment; hand it to the Gmail Pay page that opened us.
+  const p = new URLSearchParams(location.hash.slice(1));
+  if (window.opener) {
+    window.opener.postMessage(
+      { type: "ms_id_token", id_token: p.get("id_token"), state: p.get("state"), error: p.get("error_description") || p.get("error") },
+      location.origin
+    );
+  }
+  window.close();
+</script>

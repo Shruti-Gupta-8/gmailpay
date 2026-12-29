@@ -1,0 +1,130 @@
+"""Relayer endpoint tests against a fake network: each endpoint must build exactly the contract call
+the contract expects (function name, argument order and types). Run: pytest -q"""
+import os
+import types
+
+import pytest
+from stellar_sdk import Account, Keypair, StrKey, TransactionEnvelope, scval, xdr as sxdr
+
+RELAYER = Keypair.random()
+os.environ.update(GMAILPAY_CONTRACT_ID="CC3I2JORXTYP4MR5U4HB5X7GGY2X7MQSO4XISW4IPVGMO5XQEQ6P7EGQ",
+                  GOOGLE_CLIENT_ID="x.apps.googleusercontent.com", GMAILPAY_RELAYER_SECRET=RELAYER.secret)
+import app  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+O = types.SimpleNamespace
+CALLS = []
+
+
+def fn_and_args(env: TransactionEnvelope):
+    op = env.transaction.operations[0]
+    ic = op.host_function.invoke_contract
+    return ic.function_name.sc_symbol.decode(), list(ic.args)
+
+
+class FakeServer:
+    def load_account(self, a):
+        return Account(a, 1)
+
+    def simulate_transaction(self, tx):
+        fn, _ = fn_and_args(tx)
+        val = {"config": scval.to_map({scval.to_symbol("token"): scval.to_address(RELAYER.public_key),
+                                       scval.to_symbol("max_gift"): scval.to_int128(10),
+                                       scval.to_symbol("daily_limit"): scval.to_int128(5)}),
+               "passkey": scval.to_void(), "session": scval.to_void()}.get(fn, scval.to_uint64(0))
+        return O(error=None, results=[O(xdr=val.to_xdr())])
+
+    def prepare_transaction(self, tx):
+        return tx
+
+    def send_transaction(self, tx):
+        CALLS.append(tx)
+        return O(status=app.SendTransactionStatus.PENDING, hash="ab" * 32)
+
+    def get_transaction(self, h):
+        return O(status=app.GetTransactionStatus.SUCCESS, result_meta_xdr="")
+
+
+@pytest.fixture(autouse=True)
+def fake(monkeypatch):
+    monkeypatch.setattr(app, "server", FakeServer())
+    monkeypatch.setattr(app, "_return_value", lambda m: 7)
+    CALLS.clear()
+
+
+c = TestClient(app.app)
+ID = "11" * 32
+PK = {"authenticator_data": "aa" * 37, "client_data_json": "7b7d", "signature": "cc" * 64}
+
+
+def last():
+    return fn_and_args(CALLS[-1])
+
+
+def test_config():
+    r = c.get("/api/config").json()
+    assert r["asset_code"] == "XLM" and r["daily_limit"] == 5 and r["cctp"]["forwarder_hex"]
+
+
+def test_withdraw_without_and_with_passkey():
+    assert c.post("/api/withdraw", json={"identity": ID, "to": RELAYER.public_key, "amount": 3, "sig": "00" * 64}).status_code == 200
+    fn, args = last()
+    assert fn == "withdraw" and len(args) == 5 and args[4].type == sxdr.SCValType.SCV_VOID
+    c.post("/api/withdraw", json={"identity": ID, "to": RELAYER.public_key, "amount": 3, "sig": "00" * 64, "passkey": PK})
+    _, args = last()
+    keys = [e.key.sym.sc_symbol for e in args[4].map.sc_map]
+    assert keys == [b"authenticator_data", b"client_data_json", b"signature"]
+
+
+def test_pay_many_args():
+    r = c.post("/api/pay_many", json={"identity": ID, "gifts": [{"email_hash": "22" * 32, "amount": 1}, {"email_hash": "33" * 32, "amount": 2}],
+                                      "expires_at": 99, "sig": "00" * 64})
+    assert r.status_code == 200
+    fn, args = last()
+    assert fn == "pay_many" and len(args[1].vec.sc_vec) == 2 and len(args) == 5
+    first = args[1].vec.sc_vec[0].vec.sc_vec
+    assert first[0].bytes.sc_bytes == bytes.fromhex("22" * 32) and scval.to_native(first[1]) == 1
+
+
+def test_set_passkey_checks_key_size():
+    assert c.post("/api/set_passkey", json={"identity": ID, "pubkey": "04" * 64, "cred_id": "01", "sig": "00" * 64}).status_code == 400
+    assert c.post("/api/set_passkey", json={"identity": ID, "pubkey": "04" * 65, "cred_id": "01", "sig": "00" * 64}).status_code == 200
+    fn, args = last()
+    assert fn == "set_passkey" and len(args) == 5
+
+
+def test_wallet_send_single_and_bulk():
+    w = Keypair.random().public_key
+    r = c.post("/api/wallet/prepare_send", json={"source": w, "gifts": [{"email_hash": "22" * 32, "amount": 5}], "expires_at": 9}).json()
+    env = TransactionEnvelope.from_xdr(r["xdr"], app.PASSPHRASE)
+    assert env.transaction.source.account_id == w and fn_and_args(env)[0] == "send"
+    r = c.post("/api/wallet/prepare_send", json={"source": w, "gifts": [{"email_hash": "22" * 32, "amount": 5}] * 3, "expires_at": 9}).json()
+    assert fn_and_args(TransactionEnvelope.from_xdr(r["xdr"], app.PASSPHRASE))[0] == "send_many"
+
+
+def test_browser_signature_must_match():
+    kp = Keypair.random()
+    env = app.TransactionBuilder(Account(kp.public_key, 1), app.PASSPHRASE, base_fee=100).append_bump_sequence_op(2).set_timeout(60).build()
+    good = kp.sign(env.hash()).hex()
+    app.attach(env, kp.raw_public_key().hex(), good)
+    assert len(env.signatures) == 1
+    with pytest.raises(ValueError):
+        app.attach(env, kp.raw_public_key().hex(), "00" * 64)
+
+
+def test_cashout_account_is_sponsored(monkeypatch):
+    monkeypatch.setattr(app.http, "get", lambda *a, **k: O(status_code=404))
+    pub = Keypair.random().raw_public_key()
+    r = c.post("/api/cashout/prepare_account", json={"session_pubkey": pub.hex()}).json()
+    env = TransactionEnvelope.from_xdr(r["xdr"], app.PASSPHRASE)
+    kinds = [type(o).__name__ for o in env.transaction.operations]
+    assert kinds == ["BeginSponsoringFutureReserves", "CreateAccount", "EndSponsoringFutureReserves"]  # XLM: no trustline
+    assert r["account"] == StrKey.encode_ed25519_public_key(pub)
+
+
+def test_gift_json_kinds():
+    from stellar_sdk import Address
+    w = app._gift_json(1, {"from": ["Wallet", Address(RELAYER.public_key)], "email_hash": b"\1" * 32, "amount": 5, "expires_at": 9, "status": 0})
+    b = app._gift_json(2, {"from": ["Bridge", 26, b"\xab" * 32], "email_hash": b"\1" * 32, "amount": 5, "expires_at": 9, "status": 1})
+    assert w["from"] == {"kind": "wallet", "who": RELAYER.public_key}
+    assert b["from"] == {"kind": "bridge", "who": {"domain": 26, "sender": "ab" * 32}} and b["status"] == "claimed"

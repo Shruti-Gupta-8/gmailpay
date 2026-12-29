@@ -1,0 +1,21 @@
+[package]
+name = "gmailpay"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+rsa = { version = "0.9", features = ["sha2"] }
+sha2 = "0.10"
+base64 = "0.22"
+ed25519-dalek = "2"
+hex = "0.4"
+p256 = { version = "0.13", features = ["ecdsa"] }

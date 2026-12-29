@@ -1,0 +1,432 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Gmail Pay · send money on Stellar to any email</title>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/tweetnacl/1.0.3/nacl-fast.min.js"></script>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<main>
+  <header>
+    <h1>Send money to any email.<br />They claim it with Google.</h1>
+    <p>No wallet, no seed phrase, no XLM and no trustline for the person you pay. A Soroban contract checks Google's (or Microsoft's) own signature on the sign-in, so no login server sits in the middle.</p>
+    <div class="badges">
+      <span class="badge">Stellar testnet</span>
+      <span class="badge">RS256 verified on-chain</span>
+      <span class="badge">Passkey for big payments</span>
+      <span class="badge">Relayer can't change your actions</span>
+    </div>
+    <p class="muted small">Sending from a wallet, in bulk, or from another chain? <a href="send.html">Open the sender page →</a></p>
+  </header>
+
+  <section id="signin">
+    <h2>1. Sign in</h2>
+    <p>Your browser makes a one-hour session key. The sign-in is bound to that key, this network and this contract, and can be used once.</p>
+    <div id="gbtn"></div>
+    <button id="msBtn" class="secondary hidden">Sign in with Microsoft</button>
+    <div id="who" class="hidden">
+      <div>Signed in as <strong id="email"></strong> <span class="muted small" id="provider"></span></div>
+      <div class="muted mono">identity <span id="identity"></span></div>
+      <button class="secondary" id="logout">Sign out</button>
+    </div>
+  </section>
+
+  <section id="account" class="hidden">
+    <h2>2. Your balance</h2>
+    <div class="big"><span id="balance">0</span> <span class="muted unit asset"></span></div>
+    <div class="muted" id="limit"></div>
+  </section>
+
+  <section id="passkeyBox" class="hidden">
+    <h2>3. Protect big payments with a passkey</h2>
+    <p>Google alone can spend up to the daily limit. Above it, and to change who can sign, the contract also needs your passkey (Face ID, Touch ID or a security key), so a stolen Google login can't drain the account.</p>
+    <div id="pkStatus" class="muted">Checking…</div>
+    <button id="pkAdd">Add a passkey</button>
+  </section>
+
+  <section id="inbox" class="hidden">
+    <h2>4. Money waiting for you</h2>
+    <p>Gifts sent to your email. Claiming signs with your session key; the relayer only pays the fee.</p>
+    <div id="gifts"><span class="muted">Loading…</span></div>
+  </section>
+
+  <section id="pay" class="hidden">
+    <h2>5. Pay another email</h2>
+    <p>From your balance. They claim it the same way, with no wallet either.</p>
+    <div class="row">
+      <div><label for="payEmail">Email</label><input id="payEmail" type="email" placeholder="friend@gmail.com" /></div>
+      <div><label for="payAmount">Amount (<span class="asset"></span>)</label><input id="payAmount" type="number" min="0" step="0.1" placeholder="5" /></div>
+    </div>
+    <button id="payBtn">Send</button>
+  </section>
+
+  <section id="bulk" class="hidden">
+    <h2>6. Bulk payout from a CSV</h2>
+    <p>Prize money, bounties, freelancer payouts: one signature pays up to 50 emails. Lines of <span class="mono">email,amount</span>.</p>
+    <input type="file" id="csvFile" accept=".csv,text/csv" />
+    <label for="csvText">…or paste</label>
+    <textarea id="csvText" rows="4" placeholder="ana@gmail.com,5&#10;ben@outlook.com,2.5"></textarea>
+    <div id="csvPreview" class="muted small"></div>
+    <button id="bulkBtn">Pay everyone</button>
+  </section>
+
+  <section id="withdraw" class="hidden">
+    <h2>7. Withdraw to a Stellar address</h2>
+    <p>To any wallet or exchange. Above the daily limit your passkey is asked too.</p>
+    <div class="row">
+      <div><label for="wTo">Stellar address (G… or C…)</label><input id="wTo" placeholder="G…" /></div>
+      <div><label for="wAmount">Amount (<span class="asset"></span>)</label><input id="wAmount" type="number" min="0" step="0.1" placeholder="1" /></div>
+    </div>
+    <button id="wBtn">Withdraw</button>
+  </section>
+
+  <section id="cashout" class="hidden">
+    <h2>8. Cash out to a bank</h2>
+    <p>Through a Stellar anchor (SEP-24). On testnet this is Stellar's test anchor, so the "bank" is a demo form. You never hold XLM: the relayer sponsors a temporary account for your session key and pays the fees.</p>
+    <div class="row">
+      <div><label>Anchor</label><input id="anchor" disabled /></div>
+      <div><label for="coAmount">Amount (<span class="asset"></span>)</label><input id="coAmount" type="number" min="0" step="0.1" placeholder="2" /></div>
+    </div>
+    <button id="coBtn">Cash out</button>
+    <div id="coSteps" class="small muted"></div>
+  </section>
+
+  <section>
+    <h2>On-chain log</h2>
+    <p>Every step is a Stellar testnet transaction you can open and check.</p>
+    <div class="log" id="log">Ready.</div>
+  </section>
+
+  <footer>
+    Contract <a id="contractLink" class="mono" target="_blank" rel="noopener"></a><br />
+    Open source, MIT. Unaudited beta on testnet: amounts are capped. <a href="https://github.com/Shruti-Gupta-8/gmailpay" target="_blank" rel="noopener">Source</a>
+  </footer>
+</main>
+
+<script type="module">
+import * as core from "./core.js";
+
+const $ = (id) => document.getElementById(id);
+let CFG, NET_ID, KP, ME = null; // ME = { identity: Uint8Array, email, provider }
+let ACCT = null;
+
+const fmt = (stroops) => (Number(BigInt(stroops)) / 1e7).toLocaleString(undefined, { maximumFractionDigits: 7 });
+const toStroops = (v) => BigInt(Math.round(parseFloat(v) * 1e7));
+const dec = (stroops) => (Number(BigInt(stroops)) / 1e7).toFixed(7).replace(/\.?0+$/, "");
+
+function log(msg, cls = "") {
+  const el = $("log");
+  const line = document.createElement("div");
+  if (cls) line.className = cls;
+  line.innerHTML = msg;
+  el.appendChild(line);
+  el.scrollTop = el.scrollHeight;
+}
+const txLink = (r) => (r && r.explorer ? ` <a href="${r.explorer}" target="_blank" rel="noopener">tx ${r.tx.slice(0, 10)}…</a>` : "");
+
+async function api(path, body) {
+  const res = await fetch(path, body ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {});
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || res.statusText);
+  return data;
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** One session key per tab, never sent anywhere except its public half. */
+function sessionKey() {
+  const saved = sessionStorage.getItem("gp_session_seed");
+  const seed = saved ? core.unhex(saved) : nacl.randomBytes(32);
+  if (!saved) sessionStorage.setItem("gp_session_seed", core.hex(seed));
+  return nacl.sign.keyPair.fromSeed(seed);
+}
+
+/** Signs an action with the session key; adds the passkey when `amount` goes over today's limit. */
+async function authorize(action, payload, amount = 0n) {
+  ACCT = await api(`/api/account/${core.hex(ME.identity)}`);
+  const digest = await core.actionDigest(NET_ID, CFG.contract, ME.identity, action, ACCT.seq, payload);
+  const sig = core.hex(nacl.sign.detached(digest, KP.secretKey));
+  let passkey = null;
+  const overLimit = BigInt(ACCT.spent_today) + BigInt(amount) > BigInt(CFG.daily_limit);
+  const signerChange = action === core.ACT.SET_PASSKEY || action === core.ACT.REMOVE_PASSKEY;
+  if ((overLimit || signerChange) && ACCT.passkey) {
+    log(overLimit ? "Above today's limit: confirm with your passkey…" : "Changing signers: confirm with your current passkey…");
+    passkey = await core.passkeyAssert(core.unhex(ACCT.passkey.cred_id), digest);
+  } else if (overLimit && !ACCT.passkey) {
+    throw new Error(`that's above today's Google-only limit (${fmt(CFG.daily_limit)} ${CFG.asset_code}). Add a passkey to go higher.`);
+  }
+  return { sig, passkey };
+}
+
+/** Runs an action with its button disabled, so a double click can't start a second passkey prompt. */
+function busy(id, fn) {
+  const b = $(id);
+  b.onclick = async () => {
+    if (b.disabled) return;
+    b.disabled = true;
+    try { await fn(); } finally { b.disabled = false; }
+  };
+}
+
+function decodeJwtPayload(t) {
+  const p = t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+  return JSON.parse(decodeURIComponent(escape(atob(p))));
+}
+
+async function signIn(idToken, provider) {
+  const claims = decodeJwtPayload(idToken);
+  const email = (claims.email || claims.preferred_username || "").toLowerCase();
+  log(`${provider} sign-in for ${email}. Sending to the contract for on-chain verification…`);
+  try {
+    const r = await api("/api/login", { id_token: idToken, session_pubkey: core.hex(KP.publicKey) });
+    ME = { identity: core.unhex(r.identity), email, provider };
+    sessionStorage.setItem("gp_me", JSON.stringify({ identity: r.identity, email, provider }));
+    log(`✓ Contract verified ${provider}'s RS256 signature and opened a session.${txLink(r)}`, "ok");
+    showAccount();
+  } catch (e) {
+    log(`✗ Login refused: ${e.message}`, "bad");
+  }
+}
+
+async function refresh() {
+  ACCT = await api(`/api/account/${core.hex(ME.identity)}`);
+  $("balance").textContent = fmt(ACCT.balance);
+  $("limit").textContent = `Spent today ${fmt(ACCT.spent_today)} of ${fmt(CFG.daily_limit)} ${CFG.asset_code} Google-only limit` + (ACCT.passkey ? " · passkey unlocks more" : "");
+  $("pkStatus").innerHTML = ACCT.passkey
+    ? `✅ Passkey set. Big payments and signer changes need it. <span class="mono">${ACCT.passkey.pubkey.slice(0, 18)}…</span>`
+    : "No passkey yet: spending is capped at the daily limit.";
+  $("pkAdd").textContent = ACCT.passkey ? "Replace passkey" : "Add a passkey";
+  const g = await api(`/api/gifts?email=${encodeURIComponent(ME.email)}`);
+  const open = g.gifts.filter((x) => x.status === "open");
+  $("gifts").innerHTML = open.length ? "" : `<span class="muted">Nothing waiting. Ask someone to send to ${ME.email}.</span>`;
+  for (const gift of open) {
+    const div = document.createElement("div");
+    div.className = "gift";
+    const from = gift.from.kind === "wallet" ? `wallet ${gift.from.who.slice(0, 6)}…`
+      : gift.from.kind === "bridge" ? `another chain (CCTP domain ${gift.from.who.domain})` : "a Gmail Pay user";
+    div.innerHTML = `<div><strong>${fmt(gift.amount)} ${CFG.asset_code}</strong> <span class="muted">from ${from} · gift #${gift.id} · expires ${new Date(gift.expires_at * 1000).toLocaleDateString()}</span></div>`;
+    const b = document.createElement("button");
+    b.textContent = "Claim";
+    b.onclick = () => claim(gift.id, b);
+    div.appendChild(b);
+    $("gifts").appendChild(div);
+  }
+}
+
+async function claim(id, btn) {
+  btn.disabled = true;
+  try {
+    const { sig } = await authorize(core.ACT.CLAIM, core.payloads.claim(id));
+    const r = await api("/api/claim", { identity: core.hex(ME.identity), gift_id: id, sig });
+    log(`✓ Claimed gift #${id}.${txLink(r)}`, "ok");
+    await refresh();
+  } catch (e) {
+    log(`✗ Claim refused: ${e.message}`, "bad");
+    btn.disabled = false;
+  }
+}
+
+busy("payBtn", async () => {
+  const email = $("payEmail").value.trim().toLowerCase();
+  const amount = toStroops($("payAmount").value || "0");
+  const expires = BigInt(Math.floor(Date.now() / 1000) + 7 * 86400);
+  try {
+    const eh = await core.emailHash(email);
+    const { sig, passkey } = await authorize(core.ACT.PAY_EMAIL, core.payloads.payEmail(eh, amount, expires), amount);
+    const r = await api("/api/pay_email", { identity: core.hex(ME.identity), email_hash: core.hex(eh), amount: Number(amount), expires_at: Number(expires), sig, passkey });
+    log(`✓ Sent ${fmt(amount)} ${CFG.asset_code} to ${email} (gift #${r.result}).${passkey ? " Passkey confirmed." : ""}${txLink(r)}`, "ok");
+    await refresh();
+  } catch (e) {
+    log(`✗ Payment refused: ${e.message}`, "bad");
+  }
+});
+
+// ---- bulk payout
+let BULK = [];
+async function previewCsv(text) {
+  BULK = core.parseCsv(text);
+  const total = BULK.reduce((n, e) => n + toStroops(e.amount), 0n);
+  $("csvPreview").textContent = BULK.length ? `${BULK.length} payments, total ${fmt(total)} ${CFG.asset_code}` + (BULK.length > 50 ? " (max 50 per batch)" : "") : "";
+}
+$("csvText").oninput = () => previewCsv($("csvText").value);
+$("csvFile").onchange = async () => { const f = $("csvFile").files[0]; if (f) { $("csvText").value = await f.text(); previewCsv($("csvText").value); } };
+busy("bulkBtn", async () => {
+  if (!BULK.length || BULK.length > 50) return log("✗ Add 1 to 50 lines of email,amount", "bad");
+  const expires = BigInt(Math.floor(Date.now() / 1000) + 30 * 86400);
+  try {
+    const entries = [];
+    for (const e of BULK) entries.push({ emailHash: await core.emailHash(e.email), amount: toStroops(e.amount) });
+    const total = entries.reduce((n, e) => n + e.amount, 0n);
+    const { sig, passkey } = await authorize(core.ACT.PAY_MANY, core.payloads.payMany(entries, expires), total);
+    const r = await api("/api/pay_many", {
+      identity: core.hex(ME.identity), expires_at: Number(expires), sig, passkey,
+      gifts: entries.map((e) => ({ email_hash: core.hex(e.emailHash), amount: Number(e.amount) })),
+    });
+    log(`✓ Paid ${entries.length} people ${fmt(total)} ${CFG.asset_code} in one transaction (gifts ${r.result[0]}–${r.result[r.result.length - 1]}). Each claims with their own sign-in.${txLink(r)}`, "ok");
+    await refresh();
+  } catch (e) {
+    log(`✗ Bulk payout refused: ${e.message}`, "bad");
+  }
+});
+
+async function withdrawTo(to, amount) {
+  const { sig, passkey } = await authorize(core.ACT.WITHDRAW, core.payloads.withdraw(to, amount), amount);
+  return api("/api/withdraw", { identity: core.hex(ME.identity), to, amount: Number(amount), sig, passkey });
+}
+
+busy("wBtn", async () => {
+  const to = $("wTo").value.trim();
+  const amount = toStroops($("wAmount").value || "0");
+  try {
+    core.decodeStrkey(to);
+    const r = await withdrawTo(to, amount);
+    log(`✓ Withdrew ${fmt(amount)} ${CFG.asset_code} to ${to.slice(0, 6)}…${txLink(r)}`, "ok");
+    await refresh();
+  } catch (e) {
+    log(`✗ Withdrawal refused: ${e.message}`, "bad");
+  }
+});
+
+// ---- passkey
+busy("pkAdd", async () => {
+  try {
+    log("Creating a passkey on this device…");
+    const { pubkey, credId } = await core.createPasskey(ME.identity.slice(0, 16), ME.email);
+    const { sig, passkey } = await authorize(core.ACT.SET_PASSKEY, await core.payloads.setPasskey(pubkey, credId));
+    const r = await api("/api/set_passkey", { identity: core.hex(ME.identity), pubkey: core.hex(pubkey), cred_id: core.hex(credId), sig, passkey });
+    log(`✓ Passkey registered on-chain. Payments above ${fmt(CFG.daily_limit)} ${CFG.asset_code}/day now need it.${txLink(r)}`, "ok");
+    await refresh();
+  } catch (e) {
+    log(`✗ Passkey not added: ${e.message}`, "bad");
+  }
+});
+
+// ---- SEP-24 cash-out through the test anchor
+const step = (t) => { $("coSteps").innerHTML += `<div>${t}</div>`; };
+const signHash = (h) => core.hex(nacl.sign.detached(core.unhex(h), KP.secretKey));
+$("coBtn").onclick = async () => {
+  const amount = toStroops($("coAmount").value || "0");
+  if (amount <= 0n) return log("✗ Enter an amount", "bad");
+  $("coBtn").disabled = true;
+  $("coSteps").innerHTML = "";
+  const pub = core.hex(KP.publicKey);
+  try {
+    const acct = await api("/api/cashout/prepare_account", { session_pubkey: pub });
+    if (!acct.exists) {
+      const r = await api("/api/cashout/submit", { xdr: acct.xdr, session_pubkey: pub, sig: signHash(acct.hash) });
+      step(`✓ Temporary account ${acct.account.slice(0, 6)}… created, reserves sponsored by the relayer.${txLink(r)}`);
+    }
+    const w = await withdrawTo(acct.account, amount);
+    step(`✓ ${fmt(amount)} ${CFG.asset_code} moved from Gmail Pay to it.${txLink(w)}`);
+    const ch = await api("/api/cashout/sep10/start", { account: acct.account });
+    const { token } = await api("/api/cashout/sep10/finish", { xdr: ch.xdr, session_pubkey: pub, sig: signHash(ch.hash) });
+    step(`✓ Signed in to ${CFG.anchor} (SEP-10) with the session key.`);
+    const it = await api("/api/cashout/interactive", { token, account: acct.account, amount: dec(amount) });
+    step(`Fill in the anchor's form in the new window (testnet: any details work)…`);
+    window.open(it.url, "anchor", "width=500,height=750");
+    let t;
+    for (let i = 0; i < 180; i++) {
+      await sleep(4000);
+      t = await api(`/api/cashout/status?token=${encodeURIComponent(token)}&id=${encodeURIComponent(it.id)}`);
+      if (t.status === "pending_user_transfer_start" || t.status === "error" || t.status === "completed") break;
+    }
+    if (t.status !== "pending_user_transfer_start") throw new Error(`anchor status: ${t.status}`);
+    const p = await api("/api/cashout/prepare_payment", {
+      account: acct.account, to: t.withdraw_anchor_account, amount: t.amount_in || dec(amount), memo: t.withdraw_memo, memo_type: t.withdraw_memo_type,
+    });
+    const pay = await api("/api/cashout/submit_payment", { xdr: p.xdr, session_pubkey: pub, sig: signHash(p.hash) });
+    step(`✓ Paid the anchor with its memo (fee bumped by the relayer).${txLink(pay)}`);
+    for (let i = 0; i < 60; i++) {
+      await sleep(4000);
+      t = await api(`/api/cashout/status?token=${encodeURIComponent(token)}&id=${encodeURIComponent(it.id)}`);
+      if (t.status === "completed" || t.status === "error") break;
+    }
+    step(t.status === "completed" ? `✅ Anchor completed the bank payout. <a href="${t.more_info_url}" target="_blank" rel="noopener">Receipt</a>` : `Anchor status: ${t.status}`);
+    log(`✓ Cash-out ${t.status}.`, t.status === "completed" ? "ok" : "");
+    await refresh();
+  } catch (e) {
+    log(`✗ Cash-out stopped: ${e.message}`, "bad");
+  }
+  $("coBtn").disabled = false;
+};
+
+$("logout").onclick = async () => {
+  try {
+    const { sig } = await authorize(core.ACT.LOGOUT, core.payloads.logout());
+    const r = await api("/api/logout", { identity: core.hex(ME.identity), sig });
+    log(`✓ Session closed on-chain.${txLink(r)}`, "ok");
+  } catch (e) {
+    log(`Session closed locally (${e.message}).`);
+  }
+  sessionStorage.clear();
+  location.reload();
+};
+
+function showAccount() {
+  $("gbtn").classList.add("hidden");
+  $("msBtn").classList.add("hidden");
+  $("who").classList.remove("hidden");
+  $("email").textContent = ME.email;
+  $("provider").textContent = ME.provider ? `via ${ME.provider}` : "";
+  $("identity").textContent = core.hex(ME.identity).slice(0, 16) + "…";
+  for (const id of ["account", "passkeyBox", "inbox", "pay", "bulk", "withdraw", "cashout"]) $(id).classList.remove("hidden");
+  refresh().catch((e) => log(`✗ ${e.message}`, "bad"));
+}
+
+// ---- Microsoft (personal accounts): OpenID implicit flow in a popup; the token comes back to this page.
+async function microsoftSignIn(nonce) {
+  const state = core.hex(nacl.randomBytes(16));
+  const q = new URLSearchParams({
+    client_id: CFG.microsoft_client_id, response_type: "id_token", response_mode: "fragment",
+    redirect_uri: `${location.origin}/ms-callback.html`, scope: "openid email profile", nonce, state, prompt: "select_account",
+  });
+  const w = window.open(`https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize?${q}`, "ms", "width=480,height=680");
+  const onMsg = (ev) => {
+    if (ev.origin !== location.origin || !ev.data || ev.data.type !== "ms_id_token") return;
+    window.removeEventListener("message", onMsg);
+    if (ev.data.state !== state) return log("✗ Microsoft sign-in: state mismatch", "bad");
+    if (ev.data.error) return log(`✗ Microsoft sign-in: ${ev.data.error}`, "bad");
+    signIn(ev.data.id_token, "Microsoft");
+  };
+  window.addEventListener("message", onMsg);
+  if (!w) log("✗ Allow pop-ups for this site to sign in with Microsoft", "bad");
+}
+
+async function start() {
+  CFG = await api("/api/config");
+  NET_ID = await core.networkId(CFG.network_passphrase);
+  KP = sessionKey();
+  for (const el of document.querySelectorAll(".asset")) el.textContent = CFG.asset_code;
+  $("anchor").value = CFG.anchor;
+  $("contractLink").textContent = CFG.contract;
+  $("contractLink").href = `${CFG.explorer}/contract/${CFG.contract}`;
+
+  const saved = sessionStorage.getItem("gp_me");
+  if (saved) {
+    const s = JSON.parse(saved);
+    const acct = await api(`/api/account/${s.identity}`);
+    if (acct.session && acct.session.pubkey === core.hex(KP.publicKey) && acct.session.expires_at * 1000 > Date.now()) {
+      ME = { identity: core.unhex(s.identity), email: s.email, provider: s.provider };
+      return showAccount();
+    }
+  }
+
+  // The nonce is computed here, in the browser, from the session key, network and contract.
+  const nonce = await core.nonceFor(NET_ID, CFG.contract, KP.publicKey);
+  if (CFG.microsoft_client_id) {
+    $("msBtn").classList.remove("hidden");
+    $("msBtn").onclick = () => microsoftSignIn(nonce);
+  }
+  const init = () => {
+    google.accounts.id.initialize({ client_id: CFG.client_id, nonce, callback: (r) => signIn(r.credential, "Google"), auto_select: false });
+    google.accounts.id.renderButton($("gbtn"), { theme: "filled_black", size: "large", text: "signin_with", shape: "pill" });
+  };
+  if (window.google?.accounts?.id) init(); else window.addEventListener("load", init);
+}
+
+start().catch((e) => log(`✗ ${e.message}`, "bad"));
+</script>
+</body>
+</html>
