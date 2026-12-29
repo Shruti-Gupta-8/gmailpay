@@ -90,6 +90,8 @@ A separate copy of the contract ([`{{LAB}}`](https://stellar.expert/explorer/tes
 - **The email appears on-chain.** The sign-in token is posted in the login transaction, so its email and account id are public. Gifts are stored as email hashes, but common emails can be guessed. Next: a zero-knowledge proof of the token instead of the token itself.
 - **Microsoft personal accounts don't send `email_verified`.** Gmail Pay accepts the token's email (or `preferred_username`) only from the personal-accounts issuer, refuses organisation tenants, and refuses an explicit `email_verified: false`.
 - **Passkey origin isn't pinned on-chain.** The contract checks that the passkey signed exactly this action, and the user-present flag; it doesn't check which website asked. Next: store the relying-party id hash.
+
+- **Passkeys belong to one website.** By the WebAuthn rule, a passkey made on localhost won't work on the hosted site (and the reverse). Set a new one on each site you use.
 - **CCTP front-running.** If someone submits the Circle message straight to the forwarder instead of to `receive_cctp`, the USDC lands in the contract without a gift. Funds aren't lost to anyone, but they need admin recovery.
 - **Cash-out uses the session key as a temporary Stellar account** (reserves sponsored by the relayer). Closing the tab mid-cash-out leaves the funds in that account.
 - **Testnet, unaudited, capped:** 20 USDC per gift, 5 USDC per day without the passkey.
