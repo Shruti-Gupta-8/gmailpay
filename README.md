@@ -164,6 +164,29 @@ Needs Docker, Python 3.10+, and a Google OAuth Client ID (Web, origin `http://lo
 
 Hosting: `render.yaml` runs the relayer and app as one web service (secrets go in Render's dashboard).
 
+### Environment variables
+
+`deploy_v2.sh` writes these to `relayer/.env` for you (that file is gitignored). To run against the live testnet deployment instead, copy `relayer/env.example` to `relayer/.env` and add your own funded testnet relayer key.
+
+| Variable | Required | What it is | Testnet value |
+|---|---|---|---|
+| `GMAILPAY_CONTRACT_ID` | yes | Gmail Pay contract | `CCHNR5E6EMH5AQK3Q7WK73EMAUZ65U6Z2BUUUQVTCTILRIIEWIIQX2QL` |
+| `GOOGLE_CLIENT_ID` | yes | Google OAuth Web client ID (origin must be allowed) | your own client ID |
+| `GMAILPAY_RELAYER_SECRET` | yes | **Secret.** Testnet key that pays fees (`S…`). Never commit it | your own Friendbot-funded key |
+| `GMAILPAY_ASSET_CODE` | no | Asset the contract holds | `USDC` |
+| `GMAILPAY_ASSET_ISSUER` | no | USDC issuer (Circle testnet) | `GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5` |
+| `MICROSOFT_CLIENT_ID` | no | Microsoft app (personal accounts); leave empty to hide the button | empty |
+| `GMAILPAY_CCTP` | no | `1` turns on the CCTP endpoints | `1` |
+| `CCTP_FORWARDER` | no | Circle CCTP forwarder on Stellar testnet | `CA66Q2WFBND6V4UEB7RD4SAXSVIWMD6RA4X3U32ELVFGXV5PJK4T4VSZ` |
+| `CCTP_IRIS_URL` | no | Circle attestation API | `https://iris-api-sandbox.circle.com` |
+| `GMAILPAY_ANCHOR` | no | SEP-24 anchor for bank cash-out | `testanchor.stellar.org` |
+| `STELLAR_RPC_URL` | no | Soroban RPC | `https://soroban-testnet.stellar.org` |
+| `STELLAR_NETWORK_PASSPHRASE` | no | Network | `Test SDF Network ; September 2015` |
+| `EXPLORER_URL` | no | Links in the on-chain log | `https://stellar.expert/explorer/testnet` |
+| `GMAILPAY_SENDER_SECRET` | scripts only | **Secret.** Demo wallet used by `send.sh` | your own testnet key |
+
+**Start the demo:** `./scripts/run_relayer.sh`, then open http://localhost:3000. Or skip setup and use the live app at https://gmailpay.onrender.com.
+
 ## Project layout
 
 ```
