@@ -48,3 +48,62 @@ const hook = cctpHook(V.contract, e1, 123n);
 assert.equal(hook.length, 32 + 56 + 40);
 assert.equal(hex(hook.slice(24, 32)), "0000000000000038");
 console.log("core.js: all checks match the contract");
+
+// claim links
+import { claimUrl, shareText, claimLinksCsv } from "./core.js";
+assert.equal(claimUrl("https://gmailpay.onrender.com/", 7), "https://gmailpay.onrender.com/?gift=7");
+assert.ok(shareText("4", "USDC", "https://x/?gift=7").endsWith("https://x/?gift=7"));
+assert.equal(claimLinksCsv([{ email: 'a"b@x.com', amount: "1", id: 3, url: "u" }]), 'email,amount,gift,claim_link\n"a""b@x.com",1,3,"u"\n');
+console.log("core.js: claim link helpers ok");
+
+// payment requests
+import { requestUrl, requestText, parseRequest } from "./core.js";
+{
+  const u = requestUrl("https://gmailpay.onrender.com", " Ana@Gmail.com ", "5", "logo design");
+  assert.equal(u, "https://gmailpay.onrender.com/?pay=ana%40gmail.com&amount=5&note=logo+design");
+  assert.deepEqual(parseRequest(new URL(u).search), { email: "ana@gmail.com", amount: "5", note: "logo design" });
+  assert.equal(parseRequest("?pay=ana@gmail.com&amount=-1"), null);
+  assert.equal(parseRequest("?pay=<script>@x.com&amount=1"), null);
+  assert.equal(parseRequest("?pay=ana@gmail.com&amount=1.12345678"), null);
+  assert.ok(requestText("5", "USDC", u, "logo design").includes("for logo design"));
+  console.log("core.js: payment request helpers ok");
+}
+
+// independent sign-in re-check (verify.html)
+import { checkLogin, nonceFor as nf2, networkId as nid2, b64url as b64u, hex as hx, maskEmail } from "./core.js";
+{
+  const PASS = "Test SDF Network ; September 2015";
+  const C = "CCHNR5E6EMH5AQK3Q7WK73EMAUZ65U6Z2BUUUQVTCTILRIIEWIIQX2QL";
+  const kp = await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]);
+  const jwk = await crypto.subtle.exportKey("jwk", kp.publicKey);
+  const sessionPub = crypto.getRandomValues(new Uint8Array(32));
+  const nonce = await nf2(await nid2(PASS), C, sessionPub);
+  const t = 1798500000;
+  const mk = async (over = {}, signer = kp.privateKey) => {
+    const h = b64u(new TextEncoder().encode(JSON.stringify({ alg: "RS256", kid: "k1", typ: "JWT" })));
+    const p = b64u(new TextEncoder().encode(JSON.stringify({ iss: "https://accounts.google.com", aud: "app.apps.googleusercontent.com", email: "ana@gmail.com", email_verified: true, iat: t - 30, exp: t + 3000, nonce, ...over })));
+    const si = new TextEncoder().encode(`${h}.${p}`);
+    const sig = new Uint8Array(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", signer, si));
+    return { kid: "k1", signingInput: si, signature: sig, sessionPub, networkPassphrase: PASS, contractId: C, clientIds: ["app.apps.googleusercontent.com"], txTime: t };
+  };
+  const modulusHex = hx(Uint8Array.from(atob(jwk.n.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (jwk.n.length % 4)) % 4)), (c) => c.charCodeAt(0)));
+  const ok = await checkLogin({ ...(await mk()), jwk, modulusHex });
+  assert.ok(ok.every((c) => c.ok), JSON.stringify(ok.filter((c) => !c.ok)));
+  assert.deepEqual(ok.map((c) => c.id), ["alg", "sig", "keymatch", "iss", "aud", "time", "email", "nonce"]);
+  const only = async (over, extra = {}) => (await checkLogin({ ...(await mk(over)), jwk, ...extra })).filter((c) => !c.ok).map((c) => c.id);
+  assert.deepEqual(await only({ aud: "other" }), ["aud"]);
+  assert.deepEqual(await only({ nonce: "00" }), ["nonce"]);
+  assert.deepEqual(await only({ exp: t - 1 }), ["time"]);
+  assert.deepEqual(await only({ email_verified: false }), ["email"]);
+  assert.deepEqual(await only({ iss: "https://evil.example" }), ["iss"]);
+  const other = await crypto.subtle.generateKey({ name: "RSASSA-PKCS1-v1_5", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["sign", "verify"]);
+  const forged = await checkLogin({ ...(await mk({}, other.privateKey)), jwk });
+  assert.deepEqual(forged.filter((c) => !c.ok).map((c) => c.id), ["sig"]);
+  const tampered = await mk();
+  tampered.signingInput = (await mk({ email: "eve@gmail.com" })).signingInput; // same signature, edited claims
+  assert.ok((await checkLogin({ ...tampered, jwk })).find((c) => c.id === "sig").ok === false);
+  const onchainOnly = await checkLogin({ ...(await mk()), modulusHex });
+  assert.ok(onchainOnly.find((c) => c.id === "sig").ok && onchainOnly.find((c) => c.id === "sig").detail.includes("contract"));
+  assert.equal(maskEmail("gmailpay.demo2@gmail.com"), "gm••••••••••••@gmail.com");
+  console.log("core.js: sign-in re-check ok (good token, 6 bad ones, forged and tampered signatures, on-chain key)");
+}

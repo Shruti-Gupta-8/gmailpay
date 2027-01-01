@@ -4,9 +4,9 @@
 Reads deployments/testnet-v2.txt, deployments/attack-lab-v2.txt, attack-lab/results.json and attack-lab/SMART_ACCOUNT.md."""
 import argparse
 import json
-import sys
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -17,13 +17,14 @@ ap.add_argument("--login-cost", default="about 27%")
 ap.add_argument("--rust-tests", default=None)
 a = ap.parse_args()
 
-dep = dict(l.split("=", 1) for l in (ROOT / "deployments/testnet-v2.txt").read_text().split() if "=" in l)
+dep = dict(kv.split("=", 1) for kv in (ROOT / "deployments/testnet-v2.txt").read_text().split() if "=" in kv)
 lab = (ROOT / "deployments/attack-lab-v2.txt").read_text().strip()
 res = json.loads((ROOT / "attack-lab/results.json").read_text())
 explorer = "https://stellar.expert/explorer/testnet"
 
 sys.path.insert(0, str(ROOT / "relayer"))
-from core import ERRORS  # noqa: E402  (refreshed wording for each refusal code)
+from core import ERRORS
+
 for r in res["attacks"]:
     m = re.search(r"\(#(\d+)\)", r["reason"])
     if m and int(m.group(1)) in ERRORS:

@@ -6,6 +6,7 @@
 <title>Gmail Pay · send money on Stellar to any email</title>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/tweetnacl/1.0.3/nacl-fast.min.js"></script>
+<script src="vendor/qrcode.js"></script>
 <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -19,8 +20,11 @@
       <span class="badge">Passkey for big payments</span>
       <span class="badge">Relayer can't change your actions</span>
     </div>
-    <p class="muted small">Sending from a wallet, in bulk, or from another chain? <a href="send.html">Open the sender page →</a></p>
+    <div class="stats" id="stats" aria-label="Live numbers from the contract"></div>
+    <p class="muted small">Sending from a wallet, in bulk, or from another chain? <a href="send.html">Open the sender page →</a> · Building a Stellar app? <a href="widget.html">Add a Pay-by-email button →</a> · <a href="verify.html">Check any sign-in yourself →</a></p>
   </header>
+
+  <div id="giftBanner" class="banner hidden"></div>
 
   <section id="signin">
     <h2>1. Sign in</h2>
@@ -51,6 +55,10 @@
     <h2>4. Money waiting for you</h2>
     <p>Gifts sent to your email. Claiming signs with your session key; the relayer only pays the fee.</p>
     <div id="gifts"><span class="muted">Loading…</span></div>
+    <div id="faucetBox" class="faucet hidden">
+      <div><strong>Trying Gmail Pay on your own?</strong> <span class="muted small">Get a free test gift sent to your email, then claim it, pay someone or cash it out. Testnet money, one per email per day.</span></div>
+      <button id="faucetBtn">Send me a free test gift</button>
+    </div>
   </section>
 
   <section id="pay" class="hidden">
@@ -61,6 +69,18 @@
       <div><label for="payAmount">Amount (<span class="asset"></span>)</label><input id="payAmount" type="number" min="0" step="0.1" placeholder="5" /></div>
     </div>
     <button id="payBtn">Send</button>
+    <div id="payShare" class="sharebox hidden"></div>
+  </section>
+
+  <section id="request" class="hidden">
+    <h2>Request money</h2>
+    <p class="muted">Make a "pay me" link for your email: for a client, a split bill or a friend. They can pay with their Gmail Pay balance or any Stellar wallet.</p>
+    <div class="row">
+      <div><label for="reqNote">What it's for (optional)</label><input id="reqNote" maxlength="140" placeholder="logo design" /></div>
+      <div class="narrow"><label for="reqAmount">Amount (<span class="asset">XLM</span>)</label><input id="reqAmount" value="5" inputmode="decimal" /></div>
+    </div>
+    <button id="reqBtn">Make a payment link</button>
+    <div id="reqShare" class="sharebox hidden"></div>
   </section>
 
   <section id="bulk" class="hidden">
@@ -71,6 +91,7 @@
     <textarea id="csvText" rows="4" placeholder="ana@gmail.com,5&#10;ben@outlook.com,2.5"></textarea>
     <div id="csvPreview" class="muted small"></div>
     <button id="bulkBtn">Pay everyone</button>
+    <div id="bulkShare" class="sharebox hidden"></div>
   </section>
 
   <section id="withdraw" class="hidden">
@@ -97,7 +118,7 @@
   <section>
     <h2>On-chain log</h2>
     <p>Every step is a Stellar testnet transaction you can open and check.</p>
-    <div class="log" id="log">Ready.</div>
+    <div class="log" id="log" role="log" aria-live="polite">Ready.</div>
   </section>
 
   <footer>
@@ -108,6 +129,8 @@
 
 <script type="module">
 import * as core from "./core.js";
+import { renderShare, renderRequest } from "./share.js";
+const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 const $ = (id) => document.getElementById(id);
 let CFG, NET_ID, KP, ME = null; // ME = { identity: Uint8Array, email, provider }
@@ -183,7 +206,7 @@ async function signIn(idToken, provider) {
     const r = await api("/api/login", { id_token: idToken, session_pubkey: core.hex(KP.publicKey) });
     ME = { identity: core.unhex(r.identity), email, provider };
     sessionStorage.setItem("gp_me", JSON.stringify({ identity: r.identity, email, provider }));
-    log(`✓ Contract verified ${provider}'s RS256 signature and opened a session.${txLink(r)}`, "ok");
+    log(`✓ Contract verified ${provider}'s RS256 signature and opened a session.${txLink(r)} <a href="verify.html?tx=${r.tx}" target="_blank" rel="noopener">Re-check it in your browser →</a>`, "ok");
     showAccount();
   } catch (e) {
     log(`✗ Login refused: ${e.message}`, "bad");
@@ -237,6 +260,7 @@ busy("payBtn", async () => {
     const { sig, passkey } = await authorize(core.ACT.PAY_EMAIL, core.payloads.payEmail(eh, amount, expires), amount);
     const r = await api("/api/pay_email", { identity: core.hex(ME.identity), email_hash: core.hex(eh), amount: Number(amount), expires_at: Number(expires), sig, passkey });
     log(`✓ Sent ${fmt(amount)} ${CFG.asset_code} to ${email} (gift #${r.result}).${passkey ? " Passkey confirmed." : ""}${txLink(r)}`, "ok");
+    renderShare($("payShare"), [{ id: r.result, email, amount: fmt(amount) }], CFG.asset_code);
     await refresh();
   } catch (e) {
     log(`✗ Payment refused: ${e.message}`, "bad");
@@ -265,6 +289,7 @@ busy("bulkBtn", async () => {
       gifts: entries.map((e) => ({ email_hash: core.hex(e.emailHash), amount: Number(e.amount) })),
     });
     log(`✓ Paid ${entries.length} people ${fmt(total)} ${CFG.asset_code} in one transaction (gifts ${r.result[0]}–${r.result[r.result.length - 1]}). Each claims with their own sign-in.${txLink(r)}`, "ok");
+    renderShare($("bulkShare"), BULK.map((e, i) => ({ id: r.result[i], email: e.email, amount: e.amount })), CFG.asset_code);
     await refresh();
   } catch (e) {
     log(`✗ Bulk payout refused: ${e.message}`, "bad");
@@ -364,6 +389,68 @@ $("logout").onclick = async () => {
   location.reload();
 };
 
+// ---- free test gift (testnet), so anyone can try claiming on their own
+busy("faucetBtn", async () => {
+  try {
+    log("Asking for a free test gift…");
+    const r = await api("/api/faucet", { email: ME.email });
+    log(`✓ Test gift #${r.gift_id} of ${fmt(r.amount)} ${CFG.asset_code} sent to ${ME.email}. Claim it above.${txLink(r)}`, "ok");
+    await refresh();
+  } catch (e) {
+    log(`✗ No test gift: ${e.message}`, "bad");
+  }
+});
+
+// ---- payment request links: /?pay=email&amount=5&note=...
+$("reqBtn").onclick = () => {
+  const amount = $("reqAmount").value.trim();
+  if (!/^\d{1,9}(\.\d{1,7})?$/.test(amount) || Number(amount) <= 0) return log("✗ Enter an amount like 5 or 2.5.", "bad");
+  renderRequest($("reqShare"), ME.email, amount, CFG.asset_code, $("reqNote").value);
+  log(`✓ Payment link made for ${amount} ${CFG.asset_code} to ${ME.email}. Nothing is on-chain until someone pays it.`, "ok");
+};
+
+function requestBanner() {
+  const r = core.parseRequest(location.search);
+  if (!r) return false;
+  const b = $("giftBanner");
+  const wallet = `send.html?${new URLSearchParams({ to: r.email, amount: r.amount, ...(r.note ? { note: r.note } : {}) })}`;
+  b.innerHTML = `<strong>💸 ${esc(r.email)} asks you for ${esc(r.amount)} ${esc(CFG.asset_code)}${r.note ? ` for “${esc(r.note)}”` : ""}.</strong>
+    <div class="muted">Pay from your Gmail Pay balance: sign in below and press Send (it's filled in). Or <a href="${wallet}" style="color:#9cc0ff">pay with a Stellar wallet →</a></div>`;
+  b.classList.remove("hidden");
+  $("payEmail").value = r.email;
+  $("payAmount").value = r.amount;
+  return true;
+}
+
+// ---- claim link landing: /?gift=N shows what's waiting (the link holds only the gift id)
+async function giftBanner() {
+  const id = new URLSearchParams(location.search).get("gift");
+  if (!id || !/^\d+$/.test(id)) return;
+  const b = $("giftBanner");
+  try {
+    const g = await api(`/api/gift/${id}`);
+    b.innerHTML = g.status === "open"
+      ? `<strong>🎁 Someone sent you ${fmt(g.amount)} ${CFG.asset_code}.</strong><div class="muted">Gift #${g.id}. Sign in below with the Google or Microsoft account for the email it was sent to, then press Claim. No wallet or app needed.</div>`
+      : `<strong>Gift #${g.id} was already ${g.status}.</strong><div class="muted">If it was yours, it's in your balance after you sign in.</div>`;
+  } catch {
+    b.innerHTML = `<strong>That gift link doesn't match a gift.</strong><div class="muted">Check the link, or sign in to see what's waiting for you.</div>`;
+  }
+  b.classList.remove("hidden");
+}
+
+async function showStats() {
+  try {
+    const s = await api("/api/stats");
+    const unit = s.asset_code;
+    const lab = s.attack_lab;
+    const cell = (v, label, href) => `<div class="stat">${href ? `<a href="${href}" target="_blank" rel="noopener">` : ""}<b>${v}</b><span>${label}</span>${href ? "</a>" : ""}</div>`;
+    $("stats").innerHTML = cell(s.gifts, "gifts sent", `${CFG.explorer}/contract/${CFG.contract}`) + cell(s.claimed, "claimed by email")
+      + cell(`${fmt(s.volume)}`, `${unit} sent`) + (lab ? cell(`${lab.refused}/${lab.total}`, "attacks refused", "https://github.com/Shruti-Gupta-8/gmailpay/blob/main/attack-lab/RESULTS.md") : "");
+  } catch {
+    $("stats").innerHTML = "";
+  }
+}
+
 function showAccount() {
   $("gbtn").classList.add("hidden");
   $("msBtn").classList.add("hidden");
@@ -371,7 +458,8 @@ function showAccount() {
   $("email").textContent = ME.email;
   $("provider").textContent = ME.provider ? `via ${ME.provider}` : "";
   $("identity").textContent = core.hex(ME.identity).slice(0, 16) + "…";
-  for (const id of ["account", "passkeyBox", "inbox", "pay", "bulk", "withdraw", "cashout"]) $(id).classList.remove("hidden");
+  for (const id of ["account", "passkeyBox", "inbox", "pay", "request", "bulk", "withdraw", "cashout"]) $(id).classList.remove("hidden");
+  if (CFG.faucet && CFG.faucet.enabled) $("faucetBox").classList.remove("hidden");
   refresh().catch((e) => log(`✗ ${e.message}`, "bad"));
 }
 
@@ -395,13 +483,18 @@ async function microsoftSignIn(nonce) {
 }
 
 async function start() {
+  // Free hosting sleeps when idle: say so instead of looking broken while it wakes up.
+  const waking = setTimeout(() => log("Waking up the server (free hosting sleeps when idle, this takes up to a minute)…"), 3000);
   CFG = await api("/api/config");
+  clearTimeout(waking);
   NET_ID = await core.networkId(CFG.network_passphrase);
   KP = sessionKey();
   for (const el of document.querySelectorAll(".asset")) el.textContent = CFG.asset_code;
   $("anchor").value = CFG.anchor;
   $("contractLink").textContent = CFG.contract;
   $("contractLink").href = `${CFG.explorer}/contract/${CFG.contract}`;
+  showStats();
+  if (!requestBanner()) giftBanner();
 
   const saved = sessionStorage.getItem("gp_me");
   if (saved) {

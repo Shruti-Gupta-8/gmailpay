@@ -220,3 +220,87 @@ export function cctpHook(gmailPayStrkey, emailHash, expiresAt) {
   const r = enc.encode(gmailPayStrkey);
   return concat(new Uint8Array(24), u32be(0), u32be(r.length), r, emailHash, u64be(expiresAt));
 }
+
+// ---- claim links: a gift id is all a link carries (gifts store only the email's hash)
+export function claimUrl(origin, giftId) {
+  return `${origin.replace(/\/$/, "")}/?gift=${encodeURIComponent(String(giftId))}`;
+}
+export function shareText(amount, asset, url) {
+  return `I sent you ${amount} ${asset} with Gmail Pay 🎁 Claim it by signing in with your Google account. No wallet or app needed: ${url}`;
+}
+export function claimLinksCsv(rows) {
+  const q = (s) => `"${String(s).replace(/"/g, '""')}"`;
+  return ["email,amount,gift,claim_link", ...rows.map((r) => [q(r.email), r.amount, r.id, q(r.url)].join(","))].join("\n") + "\n";
+}
+
+// ---- payment requests: "pay my email X". The link carries the requester's own email, by their choice.
+const EMAIL_RE = /^[^@\s,<>"']{1,64}@[^@\s,<>"']+\.[^@\s,<>"']{2,}$/;
+const AMOUNT_RE = /^\d{1,9}(\.\d{1,7})?$/;
+export function requestUrl(origin, email, amount, note = "") {
+  const q = new URLSearchParams({ pay: email.trim().toLowerCase(), amount: String(amount).trim() });
+  if (note.trim()) q.set("note", note.trim().slice(0, 140));
+  return `${origin.replace(/\/$/, "")}/?${q}`;
+}
+export function requestText(amount, asset, url, note = "") {
+  return `Could you pay me ${amount} ${asset}${note.trim() ? ` for ${note.trim()}` : ""}? It takes a minute with Gmail Pay, by Google sign-in or any Stellar wallet: ${url}`;
+}
+/** Reads ?pay=&amount=&note= safely. Returns null when the link is malformed. */
+export function parseRequest(search) {
+  const q = new URLSearchParams(search);
+  const email = (q.get("pay") || "").trim().toLowerCase();
+  const amount = (q.get("amount") || "").trim();
+  if (!EMAIL_RE.test(email) || !AMOUNT_RE.test(amount) || Number(amount) <= 0) return null;
+  return { email, amount, note: (q.get("note") || "").trim().slice(0, 140) };
+}
+
+// ---- independent re-check of a sign-in transaction (used by verify.html)
+export const PROVIDERS = {
+  google: { name: "Google", issuers: ["https://accounts.google.com", "accounts.google.com"], jwks: "https://www.googleapis.com/oauth2/v3/certs", verifiedEmail: true },
+  microsoft: { name: "Microsoft", issuers: ["https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0"], jwks: "https://login.microsoftonline.com/consumers/discovery/v2.0/keys", verifiedEmail: false },
+};
+const dec = new TextDecoder();
+export function jwtParts(signingInput) {
+  const s = typeof signingInput === "string" ? signingInput : dec.decode(signingInput);
+  const [h, p] = s.split(".");
+  if (!h || !p) throw new Error("Not a JWT signing input");
+  return { header: JSON.parse(dec.decode(unb64url(h))), payload: JSON.parse(dec.decode(unb64url(p))) };
+}
+export function providerFor(iss) {
+  return Object.entries(PROVIDERS).find(([, v]) => v.issuers.includes(iss))?.[0] || null;
+}
+/** Masks an email for display: gm•••@gmail.com */
+export function maskEmail(e) {
+  const [u, d] = String(e || "").split("@");
+  return d ? `${u.slice(0, 2)}${"•".repeat(Math.max(3, u.length - 2))}@${d}` : "";
+}
+/**
+ * Re-does the contract's sign-in checks with WebCrypto. Nothing here trusts Gmail Pay's servers:
+ * `jwk` comes from the provider's own key list, or `modulusHex` from the key registered on-chain.
+ * Returns [{ id, ok, label, detail }].
+ */
+export async function checkLogin({ kid, signingInput, signature, sessionPub, networkPassphrase, contractId, clientIds, txTime, jwk = null, modulusHex = null }) {
+  const out = [];
+  const add = (id, ok, label, detail = "") => out.push({ id, ok: !!ok, label, detail });
+  const { header, payload } = jwtParts(signingInput);
+  add("alg", header.alg === "RS256" && header.kid === kid, "RS256 token, key id matches", `alg ${header.alg}, kid ${header.kid}`);
+  const keys = [];
+  if (jwk) keys.push({ src: "the provider's published key list", jwk: { kty: "RSA", n: jwk.n, e: jwk.e || "AQAB" } });
+  if (modulusHex) keys.push({ src: "the key registered in the contract", jwk: { kty: "RSA", n: b64url(unhex(modulusHex)), e: "AQAB" } });
+  let sigOk = false, src = "";
+  for (const k of keys) {
+    const key = await crypto.subtle.importKey("jwk", { ...k.jwk, alg: "RS256", ext: true }, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+    const data = typeof signingInput === "string" ? enc.encode(signingInput) : signingInput;
+    if (await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, signature, data)) { sigOk = true; src = k.src; break; }
+  }
+  add("sig", sigOk, "Signature verifies (RSA-2048, SHA-256)", keys.length ? (sigOk ? `checked against ${src}` : "no key verified it") : "no key available for this key id");
+  if (jwk && modulusHex) add("keymatch", jwk.n === b64url(unhex(modulusHex)), "On-chain key is the provider's real key", `key id ${kid}`);
+  const prov = providerFor(payload.iss);
+  add("iss", !!prov, "Issued by Google or Microsoft", payload.iss);
+  add("aud", clientIds.includes(payload.aud), "Made for Gmail Pay's app", `aud ${payload.aud}`);
+  const t = Number(txTime);
+  add("time", payload.exp >= t && (payload.iat ?? 0) <= t + 300, "Valid when the transaction ran", `issued ${new Date(payload.iat * 1000).toISOString()}, expires ${new Date(payload.exp * 1000).toISOString()}`);
+  if (prov && PROVIDERS[prov].verifiedEmail) add("email", payload.email_verified === true, "Email verified by the provider", maskEmail(payload.email));
+  const want = await nonceFor(await networkId(networkPassphrase), contractId, sessionPub);
+  add("nonce", payload.nonce === want, "Bound to this session key, network and contract", `nonce ${String(payload.nonce).slice(0, 16)}…`);
+  return out;
+}

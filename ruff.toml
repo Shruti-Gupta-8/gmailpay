@@ -1,0 +1,20 @@
+# Lint settings for the relayer and scripts (run: ruff check relayer scripts)
+line-length = 140
+target-version = "py310"
+
+[lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+ignore = [
+  "E731",    # small lambdas are used as local helpers on purpose
+  "SIM105",  # explicit try/except/pass reads clearer in network code
+  "RUF001", "RUF002", "RUF003",  # user-facing text uses typographic characters (…, ’, ×) on purpose
+  "B008",    # FastAPI-style defaults
+]
+
+[lint.isort]
+known-first-party = ["app", "core"]
+
+[lint.per-file-ignores]
+"relayer/test_*.py" = ["E402", "E501", "E741"]   # env is set before importing the app; long fixtures
+"relayer/*_lab.py" = ["E402", "E501"]   # dense attack vectors
+"scripts/*.py" = ["E402"]

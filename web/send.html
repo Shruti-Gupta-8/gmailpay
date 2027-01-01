@@ -6,6 +6,7 @@
 <title>Gmail Pay · send from a wallet, in bulk, or from another chain</title>
 <script src="https://cdn.jsdelivr.net/npm/@stellar/freighter-api@6.0.2/build/index.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.umd.min.js"></script>
+<script src="vendor/qrcode.js"></script>
 <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -27,6 +28,7 @@
     <label for="days">Unclaimed gifts come back to you after (days)</label>
     <input id="days" type="number" min="1" max="90" value="30" />
     <button id="sendBtn">Sign and send</button>
+    <div id="sendShare" class="sharebox hidden"></div>
   </section>
 
   <section id="cctpBox">
@@ -42,13 +44,16 @@
 
   <section>
     <h2>Log</h2>
-    <div class="log" id="log">Ready.</div>
+    <div class="log" id="log" role="log" aria-live="polite">Ready.</div>
   </section>
   <footer>Contract <a id="contractLink" class="mono" target="_blank" rel="noopener"></a></footer>
 </main>
 
 <script type="module">
 import * as core from "./core.js";
+import { renderShare } from "./share.js";
+const Q = new URLSearchParams(location.search);
+const EMBED = Q.get("embed") === "1";
 const $ = (id) => document.getElementById(id);
 let CFG, ADDRESS = null, LIST = [];
 const toStroops = (v) => BigInt(Math.round(parseFloat(v) * 1e7));
@@ -106,6 +111,12 @@ $("sendBtn").onclick = async () => {
     const r = await api("/api/wallet/submit", { xdr: signed });
     const ids = Array.isArray(r.result) ? r.result : [r.result];
     log(`✓ Sent ${LIST.length} gift${LIST.length > 1 ? "s" : ""} (#${ids.join(", #")}). Each person claims at ${location.origin}/ by signing in.${txLink(r)}`, "ok");
+    const rows = renderShare($("sendShare"), LIST.map((e, i) => ({ id: ids[i], email: e.email, amount: e.amount })), CFG.asset_code);
+    // Pay-by-email widget: tell the page that opened us what happened (gift ids and claim links are not secret)
+    if (window.opener && EMBED) {
+      window.opener.postMessage({ type: "gmailpay:sent", tx: r.tx, explorer: r.explorer, asset: CFG.asset_code,
+        gifts: rows.map((g) => ({ id: g.id, email: g.email, amount: g.amount, claim_url: g.url })) }, "*");
+    }
   } catch (e) {
     log(`✗ Send refused: ${e.message}`, "bad");
   }
@@ -170,6 +181,16 @@ $("xBtn").onclick = async () => {
 
 async function start() {
   CFG = await api("/api/config");
+  // Prefill from a Pay-by-email widget or a link: send.html?to=ana@gmail.com&amount=5
+  const to = (Q.get("to") || "").trim();
+  const amt = (Q.get("amount") || "").trim();
+  if (to && /^[^@\s,]+@[^@\s,]+$/.test(to) && /^\d+(\.\d{1,7})?$/.test(amt)) { $("list").value = `${to},${amt}`; preview(); }
+  if (EMBED) {
+    document.body.classList.add("embed");
+    $("cctpBox").classList.add("hidden");
+    document.querySelector("header").innerHTML = `<h1 style="font-size:28px">Pay by email</h1><p>Sign with your Stellar wallet. The person claims it by signing in with Google. <span class="muted">Powered by Gmail Pay.</span></p>`;
+    if (Q.get("note")) { const p = document.createElement("p"); p.className = "muted"; p.textContent = Q.get("note").slice(0, 140); document.querySelector("header").appendChild(p); }
+  }
   $("contractLink").textContent = CFG.contract;
   $("contractLink").href = `${CFG.explorer}/contract/${CFG.contract}`;
   if (!(CFG.cctp.enabled && CFG.asset_code === "USDC")) {

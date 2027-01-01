@@ -32,3 +32,27 @@ a { color: var(--accent); }
 .hidden { display: none; }
 footer { color: var(--muted); font-size: 14px; margin-top: 28px; }
 @media (max-width: 560px) { .row { grid-template-columns: 1fr; } header h1 { font-size: 32px; } }
+/* share card, claim banner, live stats, faucet */
+.sharebox { margin-top: 14px; padding: 16px; border: 1px dashed #c9cdd5; border-radius: 12px; background: #fafbfc; }
+.share { display: flex; gap: 16px; align-items: flex-start; }
+.qr { width: 132px; min-width: 132px; height: 132px; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 4px; }
+.qr svg { width: 100%; height: 100%; display: block; }
+.share-body { flex: 1; min-width: 0; }
+.share-url { margin: 6px 0 4px; padding: 6px 8px; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+.share-btns { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 6px; align-items: center; }
+.share-btns button { margin-top: 0; }
+.btnlink { display: inline-block; padding: 9px 14px; border-radius: 10px; background: var(--ink); color: #fff; text-decoration: none; font-weight: 600; font-size: 15px; }
+table.links { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 14px; }
+table.links td { padding: 6px 4px; border-top: 1px solid var(--line); vertical-align: middle; }
+table.links button { margin: 0 6px 0 0; padding: 5px 10px; }
+.banner { background: #0f1115; color: #fff; border-radius: 14px; padding: 18px 20px; margin: 16px 0; }
+.banner strong { font-size: 20px; }
+.banner .muted { color: #b9c0cc; }
+.stats { display: flex; flex-wrap: wrap; gap: 10px; margin: 6px 0 14px; }
+.stat { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 8px 14px; min-width: 120px; }
+.stat b { display: block; font-size: 22px; letter-spacing: -0.01em; }
+.stat span { font-size: 12px; color: var(--muted); }
+.stat a { color: inherit; text-decoration: none; }
+.faucet { margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: #eef5ff; border: 1px solid #cfe0ff; }
+.faucet button { margin-top: 8px; }
+@media (max-width: 560px) { .share { flex-direction: column; } }

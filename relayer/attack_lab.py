@@ -16,7 +16,6 @@ import hashlib
 import json
 import os
 import re
-import sys
 import time
 from pathlib import Path
 
@@ -178,7 +177,8 @@ def emit_rust(path: str, contract: str, now: int):
 # ------------------------------------------------------------------ network part
 
 def run():
-    from stellar_sdk import Address, Keypair, SorobanServer, TransactionBuilder, scval, xdr as sxdr
+    from stellar_sdk import Address, Keypair, SorobanServer, TransactionBuilder, scval
+    from stellar_sdk import xdr as sxdr
     from stellar_sdk.exceptions import PrepareTransactionException
     from stellar_sdk.soroban_rpc import GetTransactionStatus, SendTransactionStatus
 
@@ -188,7 +188,6 @@ def run():
     contract = os.environ["GMAILPAY_ATTACK_CONTRACT_ID"]
     relayer = Keypair.from_secret(os.environ["GMAILPAY_RELAYER_SECRET"])
     sender = Keypair.from_secret(os.environ["GMAILPAY_SENDER_SECRET"])
-    admin = os.environ["GMAILPAY_ADMIN_ADDRESS"]
     server = SorobanServer(rpc)
     net_id = core.network_id(passphrase)
     m = Minter(net_id, contract, sub=f"1{int(time.time())}")  # a fresh Alice each run, so reruns start clean
@@ -220,7 +219,7 @@ def run():
         try:
             t = server.prepare_transaction(tx(fn, args, source))
         except PrepareTransactionException as e:
-            raise SystemExit(f"honest {fn} was refused: {core.explain(e.simulate_transaction_response.error)}")
+            raise SystemExit(f"honest {fn} was refused: {core.explain(e.simulate_transaction_response.error)}") from None
         t.sign(source)
         sent = send(t)
         if sent.status == SendTransactionStatus.ERROR:

@@ -1,0 +1,16 @@
+name: Keep the demo awake
+
+# Render's free plan sleeps after 15 idle minutes and takes ~50 s to wake.
+# Pinging every 10 minutes keeps the live demo responsive for anyone trying it.
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping the live app
+        run: curl -fsS --retry 3 --retry-delay 20 --max-time 90 https://gmailpay.onrender.com/api/stats -o /dev/null && echo awake

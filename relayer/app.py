@@ -7,17 +7,21 @@ digest it signs.
 
 Run:  uvicorn app:app --port 3000   (from the relayer/ folder, with .env loaded)
 """
+import base64
+import json
 import os
+import re
+import threading
 import time
 from pathlib import Path
 
 import requests
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from stellar_sdk import (Address, Asset, Keypair, Network, SorobanServer, StrKey, TransactionBuilder,
-                         TransactionEnvelope, scval, xdr as sxdr)
+from stellar_sdk import Address, Asset, Durability, Keypair, SorobanServer, StrKey, TransactionBuilder, TransactionEnvelope, scval
+from stellar_sdk import xdr as sxdr
 from stellar_sdk.exceptions import PrepareTransactionException
 from stellar_sdk.soroban_rpc import GetTransactionStatus, SendTransactionStatus
 
@@ -38,9 +42,27 @@ CCTP_ON = os.environ.get("GMAILPAY_CCTP", "") == "1"
 IRIS = os.environ.get("CCTP_IRIS_URL", "https://iris-api-sandbox.circle.com")
 CCTP_FORWARDER = os.environ.get("CCTP_FORWARDER", "CA66Q2WFBND6V4UEB7RD4SAXSVIWMD6RA4X3U32ELVFGXV5PJK4T4VSZ")
 WEB = Path(__file__).resolve().parent.parent / "web"
+LAB_RESULTS = Path(__file__).resolve().parent.parent / "attack-lab" / "results.json"
+# Free test gifts so anyone (e.g. a judge) can try the app alone. Testnet only; off unless a key is set.
+_faucet_secret = os.environ.get("GMAILPAY_FAUCET_SECRET") or os.environ.get("GMAILPAY_SENDER_SECRET") or ""
+FAUCET = Keypair.from_secret(_faucet_secret) if _faucet_secret and "Test SDF" in PASSPHRASE else None
+FAUCET_AMOUNT = round(float(os.environ.get("GMAILPAY_FAUCET_AMOUNT", "1")) * 10_000_000)
+FAUCET_LIMITS = {"email": 1, "ip": 3, "all": int(os.environ.get("GMAILPAY_FAUCET_DAILY", "40"))}
 
 server = SorobanServer(RPC_URL)
 app = FastAPI(title="Gmail Pay relayer")
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    """Safe defaults for every response. (No CSP: Google sign-in and the wallet scripts load from their own origins.)"""
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    if request.url.path.startswith("/api/"):
+        resp.headers.setdefault("Cache-Control", "no-store")
+    return resp
 http = requests.Session()
 http.headers["User-Agent"] = "gmailpay-relayer"
 
@@ -95,12 +117,13 @@ def send_and_wait(tx) -> dict:
     raise ContractError(f"Timed out waiting for {sent.hash}")
 
 
-def invoke(fn: str, args: list) -> dict:
+def invoke(fn: str, args: list, signer: Keypair | None = None) -> dict:
+    signer = signer or RELAYER
     try:
-        tx = server.prepare_transaction(_tx(fn, args))
+        tx = server.prepare_transaction(_tx(fn, args, source=signer.public_key))
     except PrepareTransactionException as e:
-        raise ContractError(explain(e.simulate_transaction_response.error))
-    tx.sign(RELAYER)
+        raise ContractError(explain(e.simulate_transaction_response.error)) from None
+    tx.sign(signer)
     return send_and_wait(tx)
 
 
@@ -121,11 +144,11 @@ def run(f):
     try:
         return plain(f())
     except ContractError as e:
-        raise HTTPException(400, str(e))
+        raise HTTPException(400, str(e)) from None
     except (ValueError, KeyError) as e:
-        raise HTTPException(400, str(e))
+        raise HTTPException(400, str(e)) from None
     except requests.RequestException as e:
-        raise HTTPException(502, f"Upstream service failed: {e}")
+        raise HTTPException(502, f"Upstream service failed: {e}") from None
 
 
 def b32(h: str, name: str) -> bytes:
@@ -142,7 +165,7 @@ def attach(envelope: TransactionEnvelope, pub_hex: str, sig_hex: str):
     try:
         Keypair.from_raw_ed25519_public_key(pub).verify(envelope.hash(), sig)
     except Exception:
-        raise ValueError("signature from the browser does not match this transaction")
+        raise ValueError("signature from the browser does not match this transaction") from None
     envelope.signatures.append(sxdr.DecoratedSignature(sxdr.SignatureHint(pub[-4:]), sxdr.Signature(sig)))
 
 
@@ -232,6 +255,8 @@ def config():
         "network_passphrase": PASSPHRASE, "explorer": EXPLORER, "relayer": RELAYER.public_key,
         "token": plain(cfg["token"]), "max_gift": cfg["max_gift"], "daily_limit": cfg["daily_limit"],
         "asset_code": ASSET_CODE, "asset_issuer": ASSET_ISSUER, "anchor": ANCHOR,
+        "faucet": {"enabled": FAUCET is not None, "amount": FAUCET_AMOUNT},
+        "rpc_url": RPC_URL, "client_ids": [c for c in (CLIENT_ID, MS_CLIENT_ID) if c],
         "cctp": {"enabled": CCTP_ON, "forwarder": CCTP_FORWARDER, "forwarder_hex": StrKey.decode_contract(CCTP_FORWARDER).hex(),
                  "arc_chain_id": 5042002, "arc_rpc": "https://rpc.testnet.arc.io",
                  "arc_usdc": "0x3600000000000000000000000000000000000000",
@@ -386,7 +411,7 @@ def wallet_prepare_send(r: WalletSendReq):
         try:
             tx = server.prepare_transaction(_tx(fn, args, source=r.source))
         except PrepareTransactionException as e:
-            raise ContractError(explain(e.simulate_transaction_response.error))
+            raise ContractError(explain(e.simulate_transaction_response.error)) from None
         return {"xdr": tx.to_xdr(), "network_passphrase": PASSPHRASE}
     return run(go)
 
@@ -586,6 +611,160 @@ def cashout_submit_payment(r: CashoutSigned):
         bump.sign(RELAYER)
         return send_and_wait(bump)
     return run(go)
+
+
+# ------------------------------------------------------------------ re-check a sign-in yourself
+
+@app.get("/api/proof/{tx_hash}")
+def proof(tx_hash: str):
+    """Reads a login transaction from the chain and returns the token it carried. verify.html prefers
+    reading the chain directly; this is its fallback. The browser checks the signature either way."""
+    tx_hash = tx_hash.strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", tx_hash):
+        raise HTTPException(400, "A transaction hash is 64 hex characters")
+
+    def go():
+        r = server.get_transaction(tx_hash)
+        if r.status == GetTransactionStatus.NOT_FOUND:
+            raise ContractError("Transaction not found on this network. Testnet RPC keeps about a week of history.")
+        return login_from_envelope(r.envelope_xdr) | {
+            "tx": tx_hash, "status": r.status.value if hasattr(r.status, "value") else str(r.status),
+            "ledger": r.ledger, "created_at": r.create_at, "explorer": f"{EXPLORER}/tx/{tx_hash}"}
+    return run(go)
+
+
+def login_from_envelope(envelope_xdr: str) -> dict:
+    env = TransactionBuilder.from_xdr(envelope_xdr, PASSPHRASE)
+    tx = env.transaction
+    if hasattr(tx, "inner_transaction_envelope"):  # fee-bumped
+        tx = tx.inner_transaction_envelope.transaction
+    op = tx.operations[0] if tx.operations else None
+    hf = getattr(op, "host_function", None)
+    ic = getattr(hf, "invoke_contract", None) if hf is not None else None
+    if ic is None:
+        raise ContractError("That transaction isn't a contract call")
+    contract = Address.from_xdr_sc_address(ic.contract_address).address
+    fn = ic.function_name.sc_symbol.decode()
+    if fn != "login" or len(ic.args) != 4:
+        raise ContractError(f"That transaction calls {fn}, not a Gmail Pay sign-in")
+    kid, signing_input, signature, session = (scval.to_native(a) for a in ic.args)
+    b64 = lambda b: base64.urlsafe_b64encode(bytes(b)).rstrip(b"=").decode()
+    return {"contract": contract, "function": fn, "kid": kid, "signing_input": b64(signing_input),
+            "signature": b64(signature), "session_pubkey": bytes(session).hex()}
+
+
+@app.get("/api/key/{kid}")
+def onchain_key(kid: str):
+    """The provider key registered in the contract for this key id (what the contract checks signatures against)."""
+    if not re.fullmatch(r"[A-Za-z0-9_\-]{1,128}", kid):
+        raise HTTPException(400, "Bad key id")
+
+    def go():
+        e = server.get_contract_data(CONTRACT, scval.to_vec([scval.to_symbol("Key"), scval.to_string(kid)]), Durability.PERSISTENT)
+        if e is None:
+            raise ContractError("No key with that id is registered in the contract")
+        val = scval.to_native(sxdr.LedgerEntryData.from_xdr(e.xdr).contract_data.val)
+        return {"kid": kid, "modulus": bytes(val["modulus"]).hex(), "provider": int(val["provider"])}
+    return run(go)
+
+
+# ------------------------------------------------------------------ free test gifts (testnet)
+
+class FaucetReq(BaseModel):
+    email: str
+
+
+EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}$")
+_faucet_log: dict = {"email": {}, "ip": {}, "all": []}
+_faucet_lock = threading.Lock()
+
+
+def _client_ip(request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for", "")
+    return fwd.split(",")[0].strip() if fwd else (request.client.host if request.client else "?")
+
+
+@app.post("/api/faucet")
+def faucet(r: FaucetReq, request: Request):
+    """Sends one small test gift to an email from the demo wallet, so anyone can try claiming without a second person."""
+    if FAUCET is None:
+        raise HTTPException(404, "Test gifts are not enabled on this deployment")
+    email = r.email.strip().lower()
+    if not EMAIL_RE.match(email):
+        raise HTTPException(400, "Enter a valid email")
+    now, ip = time.time(), _client_ip(request)
+    with _faucet_lock:
+        recent = lambda ts: [t for t in ts if now - t < 86400]
+        by_email = recent(_faucet_log["email"].get(email, []))
+        by_ip = recent(_faucet_log["ip"].get(ip, []))
+        _faucet_log["all"] = recent(_faucet_log["all"])
+        if len(by_email) >= FAUCET_LIMITS["email"]:
+            raise HTTPException(429, "This email already got a test gift today. Claim it in 'Money waiting for you'.")
+        if len(by_ip) >= FAUCET_LIMITS["ip"] or len(_faucet_log["all"]) >= FAUCET_LIMITS["all"]:
+            raise HTTPException(429, "Daily test-gift limit reached. Try again tomorrow, or ask someone to send you a gift.")
+        try:
+            res = invoke("send", [scval.to_address(FAUCET.public_key), scval.to_bytes(core.email_hash(email)),
+                                  scval.to_int128(FAUCET_AMOUNT), scval.to_uint64(int(now) + 7 * 86400)], signer=FAUCET)
+        except ContractError as e:
+            msg = str(e)
+            if "balance" in msg.lower() or "#10" in msg or "resulting balance" in msg.lower():
+                msg = "The test-gift wallet is empty right now. Ask someone to send you a gift instead."
+            raise HTTPException(400, msg) from None
+        except requests.RequestException as e:
+            raise HTTPException(502, f"Upstream service failed: {e}") from None
+        _faucet_log["email"][email] = [*by_email, now]
+        _faucet_log["ip"][ip] = [*by_ip, now]
+        _faucet_log["all"].append(now)
+    res["gift_id"] = res.pop("result")
+    res["amount"] = FAUCET_AMOUNT
+    return plain(res)
+
+
+# ------------------------------------------------------------------ live numbers from the chain
+
+_stats: dict = {"at": 0.0, "data": None}
+_stats_lock = threading.Lock()
+
+
+def _lab_summary():
+    try:
+        d = json.loads(LAB_RESULTS.read_text())
+        a = d.get("attacks", [])
+        return {"total": len(a), "refused": sum(1 for x in a if x.get("refused")), "contract": d.get("contract")}
+    except Exception:
+        return None
+
+
+@app.get("/api/stats")
+def stats():
+    """Counts read from the contract (cached for a minute): gifts sent and claimed, and how much moved."""
+    with _stats_lock:
+        if _stats["data"] and time.time() - _stats["at"] < 60:
+            return _stats["data"]
+
+        def go():
+            n = int(view("gift_count", []))
+            out = {"gifts": n, "claimed": 0, "open": 0, "refunded": 0, "volume": 0, "claimed_volume": 0,
+                   "from": {"wallet": 0, "google": 0, "bridge": 0}}
+            for gid in range(max(1, n - 299), n + 1):
+                g = view("gift", [scval.to_uint64(gid)])
+                if not g:
+                    continue
+                j = _gift_json(gid, g)
+                out[j["status"]] += 1
+                out["volume"] += int(j["amount"])
+                if j["status"] == "claimed":
+                    out["claimed_volume"] += int(j["amount"])
+                k = j["from"]["kind"]
+                if k in out["from"]:
+                    out["from"][k] += 1
+            out["attack_lab"] = _lab_summary()
+            out["asset_code"] = ASSET_CODE
+            out["updated_at"] = int(time.time())
+            return out
+        data = run(go)
+        _stats.update(at=time.time(), data=data)
+        return data
 
 
 # ------------------------------------------------------------------ web app

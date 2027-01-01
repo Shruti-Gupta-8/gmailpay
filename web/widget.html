@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Gmail Pay · Pay-by-email button for your Stellar app</title>
+<link rel="stylesheet" href="style.css" />
+<script src="widget.js"></script>
+<style>
+  pre { background: #0f1115; color: #d6dbe4; border-radius: 12px; padding: 14px 16px; overflow: auto; font: 13px/1.55 var(--mono); }
+  .demo { display: flex; gap: 18px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  .demo .who { display: flex; gap: 12px; align-items: center; }
+  .avatar { width: 46px; height: 46px; border-radius: 50%; background: #ffd9c2; display: flex; align-items: center; justify-content: center; font-weight: 800; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Add "Pay by email" to any site.</h1>
+    <p>One script tag gives your Stellar app, blog, marketplace or bounty board a button that pays an email address. The payer signs with their own wallet. The person paid claims it by signing in with Google, with no wallet of their own. <a href="./">Gmail Pay app →</a></p>
+  </header>
+
+  <section>
+    <h2>Try it</h2>
+    <p>A pretend creator page. The button below is the real widget on Stellar testnet: it needs Freighter on Testnet with some test USDC.</p>
+    <div class="demo">
+      <div class="who"><div class="avatar">A</div><div><strong>Ana's design blog</strong><div class="muted small">Liked the article? Tip Ana by email.</div></div></div>
+      <gmailpay-button id="demoBtn" to="gmailpay.demo2@gmail.com" amount="1" label="Tip Ana 1 USDC" note="Thanks for the article!"></gmailpay-button>
+    </div>
+    <div class="log" id="log" role="log" aria-live="polite" style="margin-top:14px">Waiting for a payment…</div>
+  </section>
+
+  <section>
+    <h2>1. Add the button</h2>
+<pre>&lt;script src="https://gmailpay.onrender.com/widget.js"&gt;&lt;/script&gt;
+
+&lt;gmailpay-button to="ana@gmail.com" amount="5"&gt;&lt;/gmailpay-button&gt;</pre>
+    <p class="small muted">Attributes: <span class="mono">to</span> (email), <span class="mono">amount</span>, <span class="mono">label</span> (button text), <span class="mono">note</span> (shown to the payer), <span class="mono">asset</span> (label only, default USDC). Leave <span class="mono">to</span> out to let the payer type it.</p>
+  </section>
+
+  <section>
+    <h2>2. Know when it's paid</h2>
+<pre>document.addEventListener("gmailpay:sent", (e) =&gt; {
+  // { tx, explorer, asset, gifts: [{ id, email, amount, claim_url }] }
+  console.log("Paid", e.detail.gifts[0].claim_url, e.detail.explorer);
+});
+
+// Or call it yourself, e.g. from a checkout button:
+const result = await GmailPay.pay({ to: "ana@gmail.com", amount: "5", note: "Order #1042" });</pre>
+  </section>
+
+  <section>
+    <h2>How it stays safe</h2>
+    <p>• Your site never sees a key or holds money: the payer's own wallet signs, in Gmail Pay's window.<br>
+    • The money goes into the Gmail Pay contract as a gift for the email's hash. Only a Google sign-in for that email, checked on-chain, can claim it.<br>
+    • Unclaimed gifts go back to the payer after they expire.<br>
+    • The claim link only names the gift. It isn't a bearer link: forwarding it doesn't let anyone else claim.</p>
+  </section>
+  <footer>Open source, MIT. Unaudited beta on Stellar testnet. <a href="https://github.com/Shruti-Gupta-8/gmailpay" target="_blank" rel="noopener">Source</a></footer>
+</main>
+<script>
+  const log = document.getElementById("log");
+  const line = (t, cls) => { const d = document.createElement("div"); if (cls) d.className = cls; d.textContent = t; log.appendChild(d); };
+  document.addEventListener("gmailpay:sent", (e) => {
+    log.textContent = "";
+    const g = e.detail.gifts[0];
+    line(`✓ Paid ${g.amount} ${e.detail.asset} to ${g.email} (gift #${g.id}).`, "ok");
+    line(`Claim link: ${g.claim_url}`);
+    line(`Transaction: ${e.detail.explorer}`);
+  });
+  document.addEventListener("gmailpay:cancel", (e) => line(`Payment not completed: ${e.detail.reason}`));
+</script>
+</body>
+</html>

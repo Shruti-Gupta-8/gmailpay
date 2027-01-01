@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Gmail Pay · Check a sign-in yourself</title>
+<link rel="stylesheet" href="style.css" />
+<script src="https://cdn.jsdelivr.net/npm/@stellar/stellar-sdk@17.5.0/dist/stellar-sdk.min.js" defer></script>
+<style>
+  .checks { list-style: none; padding: 0; margin: 12px 0 0; }
+  .checks li { display: flex; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+  .checks li:first-child { border-top: 0; }
+  .mark { width: 26px; min-width: 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: 800; color: #fff; }
+  .mark.ok { background: #0f7b4b; } .mark.bad { background: #b42318; }
+  .checks .d { font-size: 13px; color: var(--muted); word-break: break-all; }
+  .verdict { font: 800 28px/1.2 'Inter Display', Inter, system-ui, sans-serif; letter-spacing: -0.01em; margin: 4px 0 2px; }
+  .src { font-size: 13px; color: var(--muted); }
+  details pre { background: #0f1115; color: #d6dbe4; border-radius: 10px; padding: 12px; overflow: auto; font: 12px/1.5 var(--mono); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Don't trust us. Check it.</h1>
+    <p>Paste a Gmail Pay sign-in transaction. Your browser reads it from the Stellar network, fetches Google's (or Microsoft's) public keys from Google itself, and redoes the contract's checks with your browser's own crypto. Nothing here asks Gmail Pay's servers whether the sign-in was valid. <a href="./">Gmail Pay app →</a></p>
+  </header>
+
+  <section>
+    <label for="tx">Sign-in transaction hash</label>
+    <div class="row">
+      <input id="tx" class="mono" placeholder="66444fe6cccbd555d8e313033c78d5d287e1151406b9c5ce36a4ea5e663fd989" autocomplete="off" spellcheck="false" />
+      <button id="go" style="margin-top:0">Check it</button>
+    </div>
+    <p class="muted small">Find one in the app's on-chain log after you sign in, or on stellar.expert. Testnet RPC keeps about a week of transactions.</p>
+  </section>
+
+  <section id="result" class="hidden">
+    <div class="verdict" id="verdict"></div>
+    <div class="src" id="src"></div>
+    <ul class="checks" id="checks"></ul>
+    <div id="claims" style="margin-top:12px"></div>
+    <details style="margin-top:12px"><summary>Raw token header and claims</summary><pre id="raw"></pre></details>
+  </section>
+
+  <section>
+    <h2>What each check means</h2>
+    <p class="small">
+      <b>Signature:</b> the token was signed by the provider's RSA key. Only Google (or Microsoft) can make this. The contract does the same check in Wasm.<br>
+      <b>On-chain key:</b> the key the contract trusts for this key id is the one the provider publishes, so the admin didn't slip in a fake.<br>
+      <b>Session binding:</b> the token's <span class="mono">nonce</span> is the hash of this network, this contract and the session key in the transaction. A stolen token can't open a session for anyone else.<br>
+      <b>Contract accepted it:</b> the transaction succeeded on-chain, so the contract's own checks passed too.
+    </p>
+    <p class="muted small">If Google has since rotated the key out of its public list, the page checks against the key stored in the contract instead and says so.</p>
+  </section>
+  <footer>Open source, MIT. Unaudited beta on Stellar testnet. <a href="https://github.com/Shruti-Gupta-8/gmailpay" target="_blank" rel="noopener">Source</a></footer>
+</main>
+
+<script type="module">
+import * as core from "./core.js";
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+let CFG;
+
+async function api(path) {
+  const r = await fetch(path);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || `HTTP ${r.status}`);
+  return j;
+}
+async function rpc(method, params) {
+  const r = await fetch(CFG.rpc_url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+  const j = await r.json();
+  if (j.error) throw new Error(j.error.message || "RPC error");
+  return j.result;
+}
+const sdkReady = () => new Promise((res) => { if (window.StellarSdk) return res(true); window.addEventListener("load", () => res(!!window.StellarSdk)); setTimeout(() => res(!!window.StellarSdk), 6000); });
+
+// Read the sign-in straight from the network (no Gmail Pay server involved).
+async function readTxDirect(hash) {
+  const S = window.StellarSdk;
+  const t = await rpc("getTransaction", { hash });
+  if (t.status === "NOT_FOUND") throw Object.assign(new Error("Transaction not found on this network. Testnet RPC keeps about a week of history."), { final: true });
+  let tx = S.TransactionBuilder.fromXDR(t.envelopeXdr, CFG.network_passphrase);
+  if (tx.innerTransaction) tx = tx.innerTransaction; // fee-bumped
+  const op = tx.operations[0];
+  if (!op || op.type !== "invokeHostFunction" || !op.func || !op.func.invokeContract) throw Object.assign(new Error("That transaction isn't a contract call"), { final: true });
+  const ic = op.func.invokeContract;
+  const fn = String(ic.functionName);
+  const args = ic.args.map((a) => S.scValToNative(a));
+  if (fn !== "login" || args.length !== 4) throw Object.assign(new Error(`That transaction calls ${fn}, not a Gmail Pay sign-in`), { final: true });
+  return { source: "read directly from the public Stellar RPC", status: t.status, time: Number(t.createdAt), ledger: t.ledger,
+    contract: S.Address.fromScAddress(ic.contractAddress).toString(), kid: String(args[0]),
+    signingInput: new Uint8Array(args[1]), signature: new Uint8Array(args[2]), sessionPub: new Uint8Array(args[3]) };
+}
+async function readTxRelayer(hash) {
+  const j = await api(`/api/proof/${hash}`);
+  return { source: "read through Gmail Pay's relayer (the public RPC wasn't reachable from this browser); compare with stellar.expert", status: j.status,
+    time: Number(j.created_at), ledger: j.ledger, contract: j.contract, kid: j.kid,
+    signingInput: core.unb64url(j.signing_input), signature: core.unb64url(j.signature), sessionPub: core.unhex(j.session_pubkey) };
+}
+async function onchainKey(kid) {
+  try {
+    const S = window.StellarSdk;
+    const key = S.xdr.ScVal.scvVec([S.nativeToScVal("Key", { type: "symbol" }), S.nativeToScVal(kid, { type: "string" })]);
+    const e = await new S.rpc.Server(CFG.rpc_url, { allowHttp: CFG.rpc_url.startsWith("http://") }).getContractData(CFG.contract, key, S.rpc.Durability.Persistent);
+    const data = e.val.contractData;
+    const v = S.scValToNative(typeof data === "function" ? e.val.contractData().val() : data.val);
+    return core.hex(new Uint8Array(v.modulus));
+  } catch {
+    try { return (await api(`/api/key/${encodeURIComponent(kid)}`)).modulus; } catch { return null; }
+  }
+}
+async function providerKey(iss, kid) {
+  const p = core.PROVIDERS[core.providerFor(iss)];
+  if (!p) return null;
+  try { return (await (await fetch(p.jwks)).json()).keys.find((k) => k.kid === kid) || null; } catch { return null; }
+}
+
+async function check() {
+  const hash = $("tx").value.trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(hash)) { $("tx").focus(); return show([{ ok: false, label: "A transaction hash is 64 hex characters", detail: "" }], "Not a transaction hash", ""); }
+  history.replaceState(null, "", `?tx=${hash}`);
+  $("go").disabled = true; $("go").textContent = "Checking…";
+  try {
+    let tx;
+    try {
+      if (!(await sdkReady())) throw new Error("no sdk");
+      tx = await readTxDirect(hash);
+    } catch (e) {
+      if (e.final) throw e;
+      tx = await readTxRelayer(hash);
+    }
+    const { header, payload } = core.jwtParts(tx.signingInput);
+    const [jwk, modulusHex] = await Promise.all([providerKey(payload.iss, tx.kid), onchainKey(tx.kid)]);
+    const checks = await core.checkLogin({ kid: tx.kid, signingInput: tx.signingInput, signature: tx.signature, sessionPub: tx.sessionPub,
+      networkPassphrase: CFG.network_passphrase, contractId: CFG.contract, clientIds: CFG.client_ids, txTime: tx.time, jwk, modulusHex });
+    checks.push({ id: "contract", ok: tx.status === "SUCCESS" && tx.contract === CFG.contract, label: "The Gmail Pay contract accepted it on-chain",
+      detail: `${tx.status} in ledger ${tx.ledger} · contract ${tx.contract.slice(0, 8)}…` });
+    if (!jwk) checks.push({ id: "jwks", ok: !!modulusHex, label: "Provider's public key list", detail: "This key id is no longer in the provider's list (keys rotate), so the signature was checked against the key stored in the contract." });
+    const ok = checks.every((c) => c.ok);
+    show(checks, ok ? "✓ This sign-in is genuine." : "✗ Something doesn't check out.", tx.source, payload, header, hash);
+  } catch (e) {
+    show([{ ok: false, label: e.message, detail: "" }], "Couldn't check that transaction", "");
+  } finally {
+    $("go").disabled = false; $("go").textContent = "Check it";
+  }
+}
+
+function show(checks, verdict, source, payload = null, header = null, hash = "") {
+  $("result").classList.remove("hidden");
+  $("verdict").textContent = verdict;
+  $("verdict").style.color = checks.every((c) => c.ok) ? "#0f7b4b" : "#b42318";
+  $("src").innerHTML = source ? `Transaction ${esc(source)}. <a href="${esc(CFG.explorer)}/tx/${esc(hash)}" target="_blank" rel="noopener">Open on stellar.expert →</a>` : "";
+  $("checks").innerHTML = checks.map((c) => `<li><span class="mark ${c.ok ? "ok" : "bad"}">${c.ok ? "✓" : "✗"}</span><div><div>${esc(c.label)}</div>${c.detail ? `<div class="d">${esc(c.detail)}</div>` : ""}</div></li>`).join("");
+  if (payload) {
+    const email = payload.email || payload.preferred_username || "";
+    $("claims").innerHTML = email ? `<span class="muted small">Signed in as</span> <b id="em">${esc(core.maskEmail(email))}</b> <button type="button" class="secondary small" id="reveal" style="margin:0 0 0 8px;padding:4px 10px">Show</button>
+      <div class="muted small">Sign-in tokens are public on-chain, so anyone can see this email. Gmail Pay hides it here by default.</div>` : "";
+    const r = $("reveal");
+    if (r) r.onclick = () => { $("em").textContent = email; r.remove(); };
+    const shown = { ...payload, email: payload.email ? core.maskEmail(payload.email) : undefined };
+    for (const k of ["name", "given_name", "family_name", "picture", "preferred_username"]) if (k in shown) shown[k] = "(hidden)";
+    $("raw").textContent = JSON.stringify({ header, claims: shown }, null, 2);
+  } else {
+    $("claims").innerHTML = ""; $("raw").textContent = "";
+  }
+}
+
+(async () => {
+  CFG = await api("/api/config");
+  $("go").onclick = check;
+  $("tx").addEventListener("keydown", (e) => { if (e.key === "Enter") check(); });
+  const q = new URLSearchParams(location.search).get("tx");
+  if (q) { $("tx").value = q; check(); }
+})();
+</script>
+</body>
+</html>

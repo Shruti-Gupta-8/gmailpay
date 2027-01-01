@@ -9,18 +9,17 @@ Like the Attack Lab, the verifier here trusts the TEST key, so the script can mi
 Writes ../attack-lab/SMART_ACCOUNT.md.
 """
 import hashlib
-import json
 import os
 import time
-from pathlib import Path
 
-from stellar_sdk import Address, Keypair, Network, SorobanServer, TransactionBuilder, scval, xdr as sxdr
+from attack_lab import ROOT, Minter
+from stellar_sdk import Keypair, Network, SorobanServer, TransactionBuilder, scval
+from stellar_sdk import xdr as sxdr
 from stellar_sdk.auth import _get_address_credentials, build_authorization_preimage
 from stellar_sdk.exceptions import PrepareTransactionException
 from stellar_sdk.soroban_rpc import GetTransactionStatus, SendTransactionStatus
 
 import core
-from attack_lab import Minter, ROOT
 
 LAB_CLIENT_ID = "attack-lab.apps.googleusercontent.com"
 LAB_KID = "attack-lab-test-key"
@@ -97,7 +96,7 @@ def transfer_from_account(amount: int, sign_for_amount: int | None = None, sub: 
     if sign:
         digest_entry = entry
         if sign_for_amount is not None:  # the token was obtained for a different (smaller) payment
-            other = server.simulate_transaction(tx(XLM_SAC, "transfer", args[:2] + [scval.to_int128(sign_for_amount)], relayer))
+            other = server.simulate_transaction(tx(XLM_SAC, "transfer", [*args[:2], scval.to_int128(sign_for_amount)], relayer))
             digest_entry = sxdr.SorobanAuthorizationEntry.from_xdr(other.results[0].auth[0])
             creds(digest_entry).nonce = creds(entry).nonce
         nonce_hex = auth_digest(digest_entry, expiration).hex()

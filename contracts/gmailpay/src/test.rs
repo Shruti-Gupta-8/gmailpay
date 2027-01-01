@@ -597,7 +597,7 @@ fn attack_lab_tokens_are_refused_for_the_right_reason() {
 
 mod v2 {
     use super::*;
-    use p256::ecdsa::{signature::Signer as _, Signature as P256Sig, SigningKey as P256Key};
+    use p256::ecdsa::{Signature as P256Sig, SigningKey as P256Key};
 
     fn digest(t: &T, identity: &BytesN<32>, action: u32, payload: &[u8]) -> [u8; 32] {
         let seq = t.c.seq(identity);
@@ -639,7 +639,7 @@ mod v2 {
         WebAuthn {
             authenticator_data: Bytes::from_slice(env, &ad),
             client_data_json: Bytes::from_slice(env, cd.as_bytes()),
-            signature: BytesN::from_array(env, &<[u8; 64]>::try_from(sig.to_bytes().as_slice()).unwrap()),
+            signature: BytesN::from_array(env, &<[u8; 64]>::try_from(&sig.to_bytes()[..]).unwrap()),
         }
     }
 
