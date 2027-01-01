@@ -579,7 +579,9 @@ def sep24_interactive(r: Sep24Start):
         data = {"asset_code": "native" if a.is_native() else a.code, "account": r.account, "amount": r.amount, "lang": "en"}
         if not a.is_native():
             data["asset_issuer"] = a.issuer
-        res = http.post(f"{t['TRANSFER_SERVER_SEP0024']}/transactions/withdraw/interactive", data=data,
+        # multipart/form-data: the SDF test anchor answers 500 to urlencoded bodies.
+        res = http.post(f"{t['TRANSFER_SERVER_SEP0024']}/transactions/withdraw/interactive",
+                        files={k: (None, v) for k, v in data.items()},
                         headers={"Authorization": f"Bearer {r.token}"}, timeout=20)
         res.raise_for_status()
         return res.json()  # {type, url, id}

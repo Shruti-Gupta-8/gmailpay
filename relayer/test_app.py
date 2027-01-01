@@ -230,3 +230,15 @@ def test_unexpected_errors_have_a_message(monkeypatch):
     env = app.TransactionBuilder(Account(kp.public_key, 1), app.PASSPHRASE, base_fee=100).append_bump_sequence_op(2).set_timeout(60).build()
     r = c.post("/api/cashout/submit", json={"xdr": env.to_xdr(), "session_pubkey": kp.raw_public_key().hex(), "sig": kp.sign(env.hash()).hex()})
     assert r.status_code == 500 and "RuntimeError" in r.json()["detail"]
+
+
+def test_interactive_withdraw_sends_multipart(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(app, "anchor_toml", lambda: {"TRANSFER_SERVER_SEP0024": "https://anchor.test/sep24"})
+    def post(url, **kw):
+        seen.update(kw, url=url)
+        return O(raise_for_status=lambda: None, json=lambda: {"type": "interactive_customer_info_needed", "url": "u", "id": "1"})
+    monkeypatch.setattr(app.http, "post", post)
+    r = c.post("/api/cashout/interactive", json={"token": "t", "account": Keypair.random().public_key, "amount": "1"})
+    assert r.status_code == 200 and "data" not in seen
+    assert seen["files"]["amount"] == (None, "1") and "asset_code" in seen["files"]
