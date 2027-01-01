@@ -183,13 +183,22 @@ async function authorize(action, payload, amount = 0n) {
   return { sig, passkey };
 }
 
+/** Signed actions share the account's sequence number, so they run one at a time:
+ * a second click (or a second Claim) waits for the first instead of signing a stale sequence. */
+let QUEUE = Promise.resolve();
+function serial(fn) {
+  const run = QUEUE.then(fn, fn);
+  QUEUE = run.catch(() => {});
+  return run;
+}
+
 /** Runs an action with its button disabled, so a double click can't start a second passkey prompt. */
 function busy(id, fn) {
   const b = $(id);
   b.onclick = async () => {
     if (b.disabled) return;
     b.disabled = true;
-    try { await fn(); } finally { b.disabled = false; }
+    try { await serial(fn); } finally { b.disabled = false; }
   };
 }
 
@@ -239,7 +248,13 @@ async function refresh() {
 }
 
 async function claim(id, btn) {
+  if (btn.disabled) return;
   btn.disabled = true;
+  btn.textContent = "Claiming…";
+  return serial(() => claimNow(id, btn));
+}
+
+async function claimNow(id, btn) {
   try {
     const { sig } = await authorize(core.ACT.CLAIM, core.payloads.claim(id));
     const r = await api("/api/claim", { identity: core.hex(ME.identity), gift_id: id, sig });
@@ -248,6 +263,7 @@ async function claim(id, btn) {
   } catch (e) {
     log(`✗ Claim refused: ${e.message}`, "bad");
     btn.disabled = false;
+    btn.textContent = "Claim";
   }
 }
 
@@ -331,7 +347,8 @@ busy("pkAdd", async () => {
 // ---- SEP-24 cash-out through the test anchor
 const step = (t) => { $("coSteps").innerHTML += `<div>${t}</div>`; };
 const signHash = (h) => core.hex(nacl.sign.detached(core.unhex(h), KP.secretKey));
-$("coBtn").onclick = async () => {
+$("coBtn").onclick = () => { if (!$("coBtn").disabled) serial(cashOut); };
+async function cashOut() {
   const amount = toStroops($("coAmount").value || "0");
   if (amount <= 0n) return log("✗ Enter an amount", "bad");
   $("coBtn").disabled = true;
@@ -375,7 +392,7 @@ $("coBtn").onclick = async () => {
     log(`✗ Cash-out stopped: ${e.message}`, "bad");
   }
   $("coBtn").disabled = false;
-};
+}
 
 $("logout").onclick = async () => {
   try {

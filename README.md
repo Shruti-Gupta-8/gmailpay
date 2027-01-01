@@ -9,7 +9,7 @@ No wallet, no seed phrase, no XLM and no trustline for the person you pay. Small
 > Built for **Stellar Hacks: Full Orbit**. Testnet, unaudited beta, amounts capped. Every "on testnet" claim below links to a real transaction.
 
 - **Live app:** https://gmailpay.onrender.com · sender page: https://gmailpay.onrender.com/send.html
-- **Demo video (3 min):** (link after recording)
+- **Demo video (3 min):** https://youtu.be/o9VTsISemnw
 - **Contracts (testnet):** Gmail Pay v2 (USDC) [`CCHNR5E6EMH5AQK3Q7WK73EMAUZ65U6Z2BUUUQVTCTILRIIEWIIQX2QL`](https://stellar.expert/explorer/testnet/contract/CCHNR5E6EMH5AQK3Q7WK73EMAUZ65U6Z2BUUUQVTCTILRIIEWIIQX2QL) · Google Signer [`CD2N6FPSEAHVEL3CIUCZX66B7R6TKO7UEP3W62MVGPJX3WLZORVK6H7J`](https://stellar.expert/explorer/testnet/contract/CD2N6FPSEAHVEL3CIUCZX66B7R6TKO7UEP3W62MVGPJX3WLZORVK6H7J) · Attack Lab [`CCEPKIKOLIYSBA42GQ3NBSRVEABE56M7S56QHJH277KFEALVAORFXS5R`](https://stellar.expert/explorer/testnet/contract/CCEPKIKOLIYSBA42GQ3NBSRVEABE56M7S56QHJH277KFEALVAORFXS5R)
 - **Judge's tour (5 minutes, no setup):**
   1. Open the [live app](https://gmailpay.onrender.com) and sign in with Google. The on-chain log shows the contract verifying Google's signature, with the transaction.
