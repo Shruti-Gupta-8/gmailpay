@@ -9,6 +9,7 @@ Run:  uvicorn app:app --port 3000   (from the relayer/ folder, with .env loaded)
 """
 import base64
 import json
+import logging
 import os
 import re
 import threading
@@ -20,13 +21,26 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from stellar_sdk import Address, Asset, Durability, Keypair, SorobanServer, StrKey, TransactionBuilder, TransactionEnvelope, scval
+from stellar_sdk import (
+    Address,
+    Asset,
+    DecoratedSignature,
+    Durability,
+    Keypair,
+    SorobanServer,
+    StrKey,
+    TransactionBuilder,
+    TransactionEnvelope,
+    scval,
+)
 from stellar_sdk import xdr as sxdr
-from stellar_sdk.exceptions import PrepareTransactionException
+from stellar_sdk.exceptions import BaseRequestError, PrepareTransactionException, SorobanRpcErrorResponse
 from stellar_sdk.soroban_rpc import GetTransactionStatus, SendTransactionStatus
 
 import core
 from core import explain
+
+log = logging.getLogger("gmailpay")
 
 RPC_URL = os.environ.get("STELLAR_RPC_URL", "https://soroban-testnet.stellar.org")
 PASSPHRASE = os.environ.get("STELLAR_NETWORK_PASSPHRASE", "Test SDF Network ; September 2015")
@@ -149,6 +163,15 @@ def run(f):
         raise HTTPException(400, str(e)) from None
     except requests.RequestException as e:
         raise HTTPException(502, f"Upstream service failed: {e}") from None
+    except HTTPException:
+        raise
+    except SorobanRpcErrorResponse as e:
+        raise HTTPException(502, f"Stellar RPC error: {e.message}") from None
+    except BaseRequestError as e:
+        raise HTTPException(502, f"Stellar network request failed: {e}") from None
+    except Exception as e:
+        log.exception("unexpected error")
+        raise HTTPException(500, f"Server error ({type(e).__name__}). Please try again.") from None
 
 
 def b32(h: str, name: str) -> bytes:
@@ -166,7 +189,7 @@ def attach(envelope: TransactionEnvelope, pub_hex: str, sig_hex: str):
         Keypair.from_raw_ed25519_public_key(pub).verify(envelope.hash(), sig)
     except Exception:
         raise ValueError("signature from the browser does not match this transaction") from None
-    envelope.signatures.append(sxdr.DecoratedSignature(sxdr.SignatureHint(pub[-4:]), sxdr.Signature(sig)))
+    envelope.signatures.append(DecoratedSignature(pub[-4:], sig))
 
 
 # ------------------------------------------------------------------ requests

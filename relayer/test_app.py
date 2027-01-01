@@ -112,6 +112,9 @@ def test_browser_signature_must_match():
     good = kp.sign(env.hash()).hex()
     app.attach(env, kp.raw_public_key().hex(), good)
     assert len(env.signatures) == 1
+    # The signed envelope must serialize and round-trip (this is what sendTransaction does).
+    back = TransactionEnvelope.from_xdr(env.to_xdr(), app.PASSPHRASE)
+    kp.verify(back.hash(), back.signatures[0].signature)
     with pytest.raises(ValueError):
         app.attach(env, kp.raw_public_key().hex(), "00" * 64)
 
@@ -217,3 +220,13 @@ def test_security_headers_on_every_response():
     assert r.headers["x-content-type-options"] == "nosniff" and r.headers["x-frame-options"] == "DENY"
     assert r.headers["cache-control"] == "no-store"
     assert c.get("/").headers["referrer-policy"] == "strict-origin-when-cross-origin"
+
+
+def test_unexpected_errors_have_a_message(monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("x")
+    monkeypatch.setattr(app, "send_and_wait", boom)
+    kp = Keypair.random()
+    env = app.TransactionBuilder(Account(kp.public_key, 1), app.PASSPHRASE, base_fee=100).append_bump_sequence_op(2).set_timeout(60).build()
+    r = c.post("/api/cashout/submit", json={"xdr": env.to_xdr(), "session_pubkey": kp.raw_public_key().hex(), "sig": kp.sign(env.hash()).hex()})
+    assert r.status_code == 500 and "RuntimeError" in r.json()["detail"]
