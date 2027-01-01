@@ -349,8 +349,8 @@ $("coBtn").onclick = async () => {
     const { token } = await api("/api/cashout/sep10/finish", { xdr: ch.xdr, session_pubkey: pub, sig: signHash(ch.hash) });
     step(`✓ Signed in to ${CFG.anchor} (SEP-10) with the session key.`);
     const it = await api("/api/cashout/interactive", { token, account: acct.account, amount: dec(amount) });
-    step(`Fill in the anchor's form in the new window (testnet: any details work)…`);
-    window.open(it.url, "anchor", "width=500,height=750");
+    const form = window.open(it.url, "anchor", "width=500,height=750");
+    step(`Fill in the anchor's form${form ? " in the new window" : ""} (testnet: any details work). <a href="${esc(it.url)}" target="_blank" rel="noopener">Open the bank form →</a>`);
     let t;
     for (let i = 0; i < 180; i++) {
       await sleep(4000);
