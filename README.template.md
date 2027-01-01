@@ -125,13 +125,30 @@ A separate copy of the contract ([`{{LAB}}`](https://stellar.expert/explorer/tes
 
 {{SMART_ACCOUNT_TABLE}}
 
+### Live run with real Google accounts (USDC, testnet)
+
+Two demo Google accounts (`gmailpay.demo1@gmail.com`, `gmailpay.demo2@gmail.com`) used the hosted app; every step below is a real transaction.
+
+| Step | Transaction |
+|---|---|
+| Real Google sign-in, RS256 verified by the contract ([re-check it in your browser](https://gmailpay.onrender.com/verify.html?tx=60026bad674b65dc2175c56548e6358600ab4c19b8b708734566f2d0b3481841)) | [`60026bad67…`](https://stellar.expert/explorer/testnet/tx/60026bad674b65dc2175c56548e6358600ab4c19b8b708734566f2d0b3481841) |
+| Free test gift sent to an email | [`631e9668f6…`](https://stellar.expert/explorer/testnet/tx/631e9668f61d19b0fd95068f56afca353bffa662a73ae087307042adc58f2f73) |
+| Gift claimed with the session key | [`f70e7048bd…`](https://stellar.expert/explorer/testnet/tx/f70e7048bd11a776ab302cd36e9ed7c0c975a0cb0f1f66c6e77974c354500c60) |
+| Pay another email from the Gmail Pay balance | [`ecb1e1ee9d…`](https://stellar.expert/explorer/testnet/tx/ecb1e1ee9d4c0f4e90dbaac564a3602fee0c4734a8d15c8a34a3c49961d03e41) |
+| Bulk payout to several emails in one transaction | [`ac06eef319…`](https://stellar.expert/explorer/testnet/tx/ac06eef319404354f6b91f84527a12107e51191f3546e86c034b47c8a4929f2b) |
+| Withdraw to a Stellar wallet | [`9700217182…`](https://stellar.expert/explorer/testnet/tx/97002171822369013c4fba65d9402fea197fe104c4f15a97a92e67d9a23e6b36) |
+| Withdraw approved with Google + passkey | [`da5f27820b…`](https://stellar.expert/explorer/testnet/tx/da5f27820bf13a32803e2e750f360744a62afe16bb7b604c8b1e937d53a1dd34) |
+| Cash-out 1/3: sponsored temporary account for the session key | [`4781cd5e01…`](https://stellar.expert/explorer/testnet/tx/4781cd5e01949a2c95b2435b930c7e17d9d43567b2614b4a2f300bdd8639c668) |
+| Cash-out 2/3: 1 USDC moved out of Gmail Pay into it | [`d2edd94bb6…`](https://stellar.expert/explorer/testnet/tx/d2edd94bb6198b0fc71e550adb8bdb32d013ab6a348df512ad6c1d5bb9c83efc) |
+| Cash-out 3/3: paid Stellar's test anchor with its memo (SEP-24 payout completed, 0.9 USD after a 0.1 fee) | [`7aad38e20a…`](https://stellar.expert/explorer/testnet/tx/7aad38e20a7edf83af80209236506b0225b856b932045939a24b8d93fac33ce4) |
+
 ### Tests
 
 - **{{RUST_TESTS}} contract tests** (`cargo test`): every attack above, plus passkeys, bulk pay, Microsoft and CCTP (with a stand-in for Circle's forwarder).
 - **Google Signer: 12 tests inside a real OpenZeppelin smart account** (`contracts/google-signer`), and 5 for the deployable account (`contracts/google-account`).
 - The Attack Lab's own tokens and passkey approvals are checked against the contract in Rust before they go to testnet.
 - RSA maths checked against Python `cryptography`; browser and relayer encoders checked byte-for-byte against values exported from the contract tests (`node web/core.test.mjs`, `pytest relayer`).
-- **14 relayer tests** against a fake network: each endpoint builds exactly the contract call the contract expects, plus free test gifts and their limits, live numbers, and reading a sign-in back out of a real transaction envelope.
+- **17 relayer tests** against a fake network: each endpoint builds exactly the contract call the contract expects, plus free test gifts and their limits, live numbers, reading a sign-in back out of a real transaction envelope, browser signatures that survive serialization, and the anchor request format.
 - **Browser checks** (`node web/core.test.mjs`): the sign-in re-check is tested with real RSA keys: a good token, six kinds of bad token, a forged signature, edited claims, and a key read from the contract.
 - **CI** runs all of the above, `ruff` lint and a secret scan on every push ([workflow](.github/workflows/ci.yml)).
 
@@ -146,6 +163,7 @@ A separate copy of the contract ([`{{LAB}}`](https://stellar.expert/explorer/tes
 - **Passkeys belong to one website.** By the WebAuthn rule, a passkey made on localhost won't work on the hosted site (and the reverse). Set a new one on each site you use.
 - **CCTP front-running.** If someone submits the Circle message straight to the forwarder instead of to `receive_cctp`, the USDC lands in the contract without a gift. Funds aren't lost to anyone, but they need admin recovery.
 - **Cash-out uses the session key as a temporary Stellar account** (reserves sponsored by the relayer). Closing the tab mid-cash-out leaves the funds in that account.
+- **Hosted on Render's free plan.** After about 15 idle minutes the server sleeps; the first visit wakes it in under a minute.
 - **Free test gifts** come from a demo wallet, not from the contract. Their limits live in the relayer's memory and reset when it restarts, which is fine for testnet money.
 - **The Pay-by-email widget** opens Gmail Pay's sender page in a pop-up, so it needs pop-ups allowed and the Freighter wallet on Testnet.
 - **Testnet, unaudited, capped:** 20 USDC per gift, 5 USDC per day without the passkey.
